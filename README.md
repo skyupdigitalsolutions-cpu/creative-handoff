@@ -11,20 +11,41 @@ Sign-in is **email OTP only**. Google sign-in is out of scope.
 - Node.js 24 LTS (npm 11)
 - MongoDB 7+ running as a **replica set** (transactions are required)
 - Redis 7+
-- ClamAV daemon (`clamd`) for malware scanning
-- FFmpeg/ffprobe on the worker machine (video metadata and poster frames)
-- An S3-compatible bucket: Cloudflare R2 in production, MinIO locally
+- ClamAV daemon (`clamd`) for malware scanning — `docker compose up -d` starts it locally
+- FFmpeg/ffprobe on the worker machine (video details and poster frames).
+  Windows: `winget install Gyan.FFmpeg`, then open a new terminal and check `ffmpeg -version`.
+- An S3-compatible bucket: Cloudflare R2 in production, RustFS locally
 
 ## Getting started
 
 ```bash
 cp .env.example .env      # fill in secrets
+docker compose up -d      # MongoDB, Redis, RustFS, ClamAV (ClamAV needs a few minutes on first start)
 npm install
+npm run storage:setup     # buckets + CORS (once)
 npm run dev               # API on http://localhost:4000
 npm run dev:worker        # background workers (second terminal)
 ```
 
 API docs: `http://localhost:4000/api/docs` (Swagger UI).
+
+### Scanning and previews (P-22)
+
+After an upload finishes, the worker scans the file with ClamAV, then makes previews:
+
+| Type                | Preview                                                     |
+| ------------------- | ----------------------------------------------------------- |
+| JPG, PNG, WebP, GIF | WebP thumbnail (480 px) and preview (2048 px); GIFs animate |
+| PDF                 | First page as thumbnail and preview                         |
+| MP4, MOV, WebM      | Poster frame at 1 s; playback uses the original file        |
+| PSD, AI, ZIP        | None (file-type icon)                                       |
+
+Files up to 2000 MB are scanned in one piece. Larger videos are scanned in overlapping parts; other
+files over 2000 MB end as "Scan failed" because ClamAV can't scan them. Password-protected archives
+also end as "Scan failed". Infected files move to the quarantine bucket and are deleted after 30 days.
+
+If ClamAV isn't running locally the scan retries and then fails. To work without it, set
+`MALWARE_SCANNER=skip` (refused in production).
 
 ## Scripts
 

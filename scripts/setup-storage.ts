@@ -8,7 +8,7 @@ import { allowedOrigins, env } from '../src/config/env.js';
  * Creates the storage buckets and sets CORS so browsers can upload parts directly (BR-21.3).
  * Run once per environment (safe to repeat):  npm run storage:setup
  *
- * Locally this prepares MinIO. On Cloudflare R2 you can also set the same CORS rule in the
+ * Locally this prepares RustFS. On Cloudflare R2 you can also set the same CORS rule in the
  * dashboard: allow PUT/GET/HEAD from the web app's origin and expose the ETag header.
  */
 if (!env.STORAGE_ENDPOINT || !env.STORAGE_ACCESS_KEY || !env.STORAGE_SECRET_KEY || !env.STORAGE_BUCKET) {
@@ -56,6 +56,6 @@ try {
   );
   console.log(`CORS set on ${env.STORAGE_BUCKET} for ${allowedOrigins.join(', ')}`);
 } catch (error) {
-  // MinIO allows all origins and exposes ETag by default, and may not support this call.
-  console.log(`CORS not set by API (${(error as Error).name}); MinIO's default CORS already allows uploads.`);
+  console.error(`Could not set CORS (${(error as Error).name}). Browser uploads will fail until it is set.`);
+  process.exitCode = 1;
 }

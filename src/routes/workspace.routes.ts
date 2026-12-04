@@ -7,6 +7,7 @@ import { idempotency } from '../middleware/idempotency.js';
 import { apiRateLimit } from '../middleware/rate-limit.js';
 import { resolveTenant } from '../middleware/resolve-tenant.js';
 import { enforceWorkspaceState } from '../middleware/workspace-state.js';
+import { createAssetRoutes } from '../modules/assets/index.js';
 import {
   createInvitationsRoutes,
   createMembershipActionRoutes,
@@ -45,6 +46,7 @@ export function createTenantRouter(): Router {
   router.use('/tags', createTagRoutes());
   router.use('/trash', createTrashRoutes());
   router.use('/uploads', createUploadRoutes());
-  // Week 2 onwards: router.use('/assets', …), router.use('/review-links', …)
+  router.use('/assets', createAssetRoutes());
+  // Week 2 Days 6–7: router.use('/review-links', …)
   return router;
 }

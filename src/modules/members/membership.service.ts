@@ -142,3 +142,11 @@ export async function endMembership(
 export async function countOwners(workspaceId: string, session?: ClientSession): Promise<number> {
   return Membership.countDocuments({ workspaceId, role: 'owner', state: 'active' }).session(session ?? null);
 }
+
+/** User IDs of the Owner and Admins, e.g. for security notifications (NT-03). */
+export async function listManagerUserIds(workspaceId: string): Promise<string[]> {
+  const rows = await Membership.find({ workspaceId, state: 'active', role: { $in: ['owner', 'admin'] } })
+    .select({ userId: 1 })
+    .lean();
+  return rows.map((r) => r.userId);
+}

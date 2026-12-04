@@ -57,6 +57,7 @@ export async function createAssetWithFirstVersion(
         storageKey: file.storageKey,
         storageETag: file.storageETag,
         processingState: 'uploaded',
+        countedBytes: file.sizeBytes,
         uploadedBy: file.uploadedBy,
       },
     ],

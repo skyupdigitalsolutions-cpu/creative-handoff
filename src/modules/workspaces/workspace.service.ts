@@ -396,6 +396,20 @@ export async function releaseStorage(
   );
 }
 
+/** Adds (or with a negative value, frees) used storage: previews made, files blocked or purged. */
+export async function adjustStorageUsed(
+  workspaceId: string,
+  deltaBytes: number,
+  session?: ClientSession,
+): Promise<void> {
+  if (deltaBytes === 0) return;
+  await Workspace.updateOne(
+    { _id: workspaceId },
+    { $inc: { storageUsedBytes: deltaBytes } },
+    session ? { session } : {},
+  );
+}
+
 /** On completion the reservation becomes used storage (P-21 step 8). */
 export async function commitStorage(
   workspaceId: string,

@@ -534,3 +534,9 @@ export async function purgeExpiredProjects(
   }
   return purged;
 }
+
+/** Project name for messages and emails, whatever its state; null when it no longer exists. */
+export async function findProjectName(workspaceId: string, projectId: string): Promise<string | null> {
+  const row = await Project.findOne({ workspaceId, _id: projectId }).select({ name: 1 }).lean();
+  return row?.name ?? null;
+}

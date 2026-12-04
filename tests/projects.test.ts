@@ -356,7 +356,7 @@ describe('P-20 delete or restore a project', () => {
       { $set: { purgeAt: new Date(Date.now() - 1000) } },
     );
 
-    expect(await runCleanup()).toEqual({ uploadsExpired: 0, projectsPurged: 1 });
+    expect(await runCleanup()).toMatchObject({ uploadsExpired: 0, projectsPurged: 1 });
     expect(await Project.countDocuments({ workspaceId: workspace._id, _id: due.id })).toBe(0);
     expect(await Folder.countDocuments({ workspaceId: workspace._id, projectId: due.id })).toBe(0);
     expect(await Project.countDocuments({ workspaceId: workspace._id, _id: notDue.id })).toBe(1);

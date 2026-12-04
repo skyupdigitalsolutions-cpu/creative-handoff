@@ -27,6 +27,7 @@ const AssetVersionSchema = new Schema(
     storageETag: { type: String, default: null },
     processingState: { type: String, enum: PROCESSING_STATES, default: 'uploaded', required: true },
     processingError: { type: String, default: null },
+    /** Generated previews, stored next to the original and deleted with it (BR-22.3). */
     previewKeys: {
       thumbnail: { type: String, default: null },
       preview: { type: String, default: null },
@@ -37,7 +38,21 @@ const AssetVersionSchema = new Schema(
       height: { type: Number, default: null },
       durationSec: { type: Number, default: null },
       codec: { type: String, default: null },
+      frameRate: { type: Number, default: null },
+      pages: { type: Number, default: null },
     },
+    /** Bytes of the generated previews. */
+    derivedBytes: { type: Number, default: 0, min: 0 },
+    /**
+     * Bytes this version currently adds to the workspace's used storage (original + previews).
+     * Blocking or purging subtracts exactly this, so storage is never counted twice.
+     */
+    countedBytes: { type: Number, default: 0, min: 0 },
+    /** Malware scan result (P-22 step 3). */
+    threatName: { type: String, default: null },
+    blockedAt: { type: Date, default: null },
+    /** Key in the quarantine bucket; cleared when the file is deleted after CFG-36. */
+    quarantineKey: { type: String, default: null },
     reviewState: { type: String, enum: REVIEW_STATES, default: 'not_in_review', required: true },
     uploadedBy: { type: String, required: true },
     notifyReviewers: { type: Boolean, default: false },
@@ -48,6 +63,10 @@ const AssetVersionSchema = new Schema(
 AssetVersionSchema.plugin(tenantPlugin, { index: false });
 AssetVersionSchema.index({ workspaceId: 1, assetId: 1, number: 1 }, { unique: true });
 AssetVersionSchema.index({ processingState: 1, updatedAt: 1 });
+AssetVersionSchema.index(
+  { processingState: 1, blockedAt: 1 },
+  { partialFilterExpression: { processingState: 'blocked' } },
+);
 
 export type AssetVersionDoc = InferSchemaType<typeof AssetVersionSchema> & { _id: string };
 

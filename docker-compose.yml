@@ -7,8 +7,9 @@
 # Ports on your machine:
 #   MongoDB 27017 (single-node replica set; the app needs transactions)
 #   Redis   6390  (6379 and 6380 are used by other projects on this machine)
-#   MinIO   9000 = S3 API (stands in for Cloudflare R2), 9001 = web console
-# ClamAV is added in Week 2 Day 3.
+#   RustFS  9000 = S3 API (stands in for Cloudflare R2), 9001 = web console
+#   ClamAV  3310 (malware scan, P-22). First start downloads the virus database: allow a few
+#           minutes and about 1–1.5 GB of memory. `docker compose ps` shows it healthy when ready.
 
 name: chh-local
 
@@ -48,26 +49,38 @@ services:
       retries: 10
     restart: unless-stopped
 
-  minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    command: ['server', '/data', '--console-address', ':9001']
+  # S3-compatible storage standing in for Cloudflare R2. (MinIO's Docker images were withdrawn.)
+  # RustFS honours bucket CORS rules exactly like R2, so browser uploads behave the same.
+  rustfs:
+    image: rustfs/rustfs:latest
     environment:
       # Local development only. Production uses Cloudflare R2 keys from .env.
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ':9000'
+      RUSTFS_CONSOLE_ENABLE: 'true'
+      RUSTFS_CONSOLE_ADDRESS: ':9001'
     ports:
       - '9000:9000'
       - '9001:9001'
     volumes:
-      - minio-data:/data
-    healthcheck:
-      test: ['CMD', 'mc', 'ready', 'local']
-      interval: 5s
-      timeout: 5s
-      retries: 20
+      - rustfs-data:/data
+    restart: unless-stopped
+
+  # Malware scanning (P-22). The image keeps its database up to date with freshclam and has its
+  # own health check. Settings: infra/clamav/clamd.conf (size limits, encrypted archives).
+  clamav:
+    image: clamav/clamav:1.5
+    ports:
+      - '3310:3310'
+    volumes:
+      - clamav-db:/var/lib/clamav
+      - ./infra/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
     restart: unless-stopped
 
 volumes:
   mongo-data:
   redis-data:
-  minio-data:
+  rustfs-data:
+  clamav-db:

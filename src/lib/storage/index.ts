@@ -1,13 +1,17 @@
 // File: src/lib/storage/index.ts
 
+import type { Readable } from 'node:stream';
+
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
+  CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   ListPartsCommand,
+  PutObjectCommand,
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
@@ -18,7 +22,7 @@ import { serviceUnavailable } from '../../errors/http-errors.js';
 import { logger } from '../logger.js';
 
 /**
- * Object storage (Cloudflare R2 in production, MinIO locally) through the S3 API.
+ * Object storage (Cloudflare R2 in production, RustFS locally) through the S3 API.
  *
  * File bytes never pass through the API (NFR-03): the browser uploads parts straight to the
  * bucket with presigned addresses, and downloads use presigned addresses too.
@@ -48,7 +52,7 @@ function s3(): { client: S3Client; bucket: string } {
     region: env.STORAGE_REGION,
     forcePathStyle: env.STORAGE_FORCE_PATH_STYLE,
     credentials: { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey },
-    // R2 and MinIO don't need the newer default checksum headers, and presigned part URLs
+    // R2 and RustFS don't need the newer default checksum headers, and presigned part URLs
     // must not require them from the browser.
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
@@ -177,5 +181,141 @@ export async function deleteObject(key: string): Promise<void> {
   const { client: c, bucket } = s3();
   await c.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })).catch((error: unknown) => {
     logger.warn({ err: error, key }, 'Delete object failed');
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading, writing derivatives, presigned reads (P-22, P-24)
+// ---------------------------------------------------------------------------------------------
+
+/** Thrown when an object that should exist is missing. */
+export class ObjectNotFoundError extends Error {
+  constructor(key: string) {
+    super(`Object not found: ${key}`);
+    this.name = 'ObjectNotFoundError';
+  }
+}
+
+const isMissing = (error: unknown) => {
+  const name = (error as { name?: string }).name;
+  return name === 'NoSuchKey' || name === 'NotFound';
+};
+
+/** Streams an object, or a byte range of it (`end` is inclusive), from the main or quarantine bucket. */
+export async function getObjectStream(
+  key: string,
+  options: { start?: number; end?: number; bucket?: 'main' | 'quarantine' } = {},
+): Promise<Readable> {
+  const { client: c, bucket } = s3();
+  const target = options.bucket === 'quarantine' ? quarantineBucket() : bucket;
+  const range =
+    options.start !== undefined
+      ? `bytes=${options.start}-${options.end !== undefined ? options.end : ''}`
+      : undefined;
+  try {
+    const result = await c.send(new GetObjectCommand({ Bucket: target, Key: key, Range: range }));
+    if (!result.Body) throw new Error('Storage returned no body');
+    return result.Body as Readable;
+  } catch (error) {
+    if (isMissing(error)) throw new ObjectNotFoundError(key);
+    throw error;
+  }
+}
+
+/** Reads a whole object into memory. Only for files known to be small (image/PDF previews). */
+export async function readObject(key: string): Promise<Buffer> {
+  const stream = await getObjectStream(key);
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream)
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  return Buffer.concat(chunks);
+}
+
+/** Writes a small generated file (thumbnails, previews). Overwrites, so re-running a job is harmless. */
+export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+  const { client: c, bucket } = s3();
+  await call('putObject', () =>
+    c.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType })),
+  );
+}
+
+/**
+ * Short-lived read address (CFG-31). Callers must only ask for Available versions (BR-22.1).
+ * `downloadName` makes browsers save the file under its original name (BR-21.4).
+ */
+export async function presignGetObject(
+  key: string,
+  expiresInSec: number,
+  options: { downloadName?: string } = {},
+): Promise<string> {
+  const { client: c, bucket } = s3();
+  const disposition = options.downloadName
+    ? `attachment; filename*=UTF-8''${encodeURIComponent(options.downloadName)}`
+    : undefined;
+  return getSignedUrl(
+    c,
+    new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentDisposition: disposition }),
+    {
+      expiresIn: expiresInSec,
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Quarantine (P-22 step 3): a bucket no download address is ever issued for
+// ---------------------------------------------------------------------------------------------
+
+function quarantineBucket(): string {
+  return env.STORAGE_QUARANTINE_BUCKET ?? s3().bucket;
+}
+
+export function hasQuarantineBucket(): boolean {
+  return Boolean(env.STORAGE_QUARANTINE_BUCKET);
+}
+
+/**
+ * Moves an infected file out of reach: copy to the quarantine bucket under the same key, then
+ * delete the original. Without a quarantine bucket the original is simply deleted.
+ * Returns the quarantine key, or null when nothing was kept. Safe to call twice.
+ */
+export async function moveToQuarantine(key: string): Promise<string | null> {
+  const { client: c, bucket } = s3();
+  if (!hasQuarantineBucket()) {
+    await deleteObject(key);
+    return null;
+  }
+  try {
+    await c.send(
+      new CopyObjectCommand({
+        Bucket: quarantineBucket(),
+        Key: key,
+        CopySource: `${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`,
+      }),
+    );
+  } catch (error) {
+    // Already moved by an earlier run of the same job.
+    if (!isMissing(error)) throw error;
+    if (!(await existsInQuarantine(key))) throw error;
+  }
+  await deleteObject(key);
+  return key;
+}
+
+export async function existsInQuarantine(key: string): Promise<boolean> {
+  if (!hasQuarantineBucket()) return false;
+  const { client: c } = s3();
+  try {
+    await c.send(new HeadObjectCommand({ Bucket: quarantineBucket(), Key: key }));
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+export async function deleteFromQuarantine(key: string): Promise<void> {
+  const { client: c } = s3();
+  await c.send(new DeleteObjectCommand({ Bucket: quarantineBucket(), Key: key })).catch((error: unknown) => {
+    logger.warn({ err: error, key }, 'Delete from quarantine failed');
   });
 }

@@ -1,8 +1,11 @@
 // File: src/workers/outbox-relay.ts
 
+import type { JobsOptions } from 'bullmq';
+
 import { logger } from '../lib/logger.js';
 import { OUTBOX_ROUTES } from '../modules/outbox/outbox.events.js';
 import { OutboxEvent } from '../modules/outbox/outbox.model.js';
+import type { QueueName } from '../queues/names.js';
 import { getQueue } from '../queues/queues.js';
 
 /**
@@ -38,8 +41,13 @@ export async function relayOutboxOnce(): Promise<number> {
 
     try {
       const type = event.type;
-      const route = OUTBOX_ROUTES[type];
-      await getQueue(route.queue).add(type, event.payload, { ...route.jobOptions(), jobId: event._id });
+      const route = OUTBOX_ROUTES[type] as {
+        queue: QueueName;
+        jobId?: (payload: unknown) => string;
+        jobOptions: () => JobsOptions;
+      };
+      const jobId = route.jobId ? route.jobId(event.payload) : event._id;
+      await getQueue(route.queue).add(type, event.payload, { ...route.jobOptions(), jobId });
       await OutboxEvent.updateOne(
         { _id: event._id },
         { $set: { state: 'dispatched', dispatchedAt: new Date(), lockedAt: null, lastError: null } },

@@ -4,7 +4,7 @@ import type { JobsOptions } from 'bullmq';
 
 import { cfg } from '../../config/cfg.service.js';
 import type { EmailMessage } from '../../lib/email/index.js';
-import { QUEUE_NAMES, type QueueName } from '../../queues/names.js';
+import { QUEUE_NAMES, versionJobId, type QueueName } from '../../queues/names.js';
 
 /**
  * Outbox event types, their payloads, and where each is delivered.
@@ -12,19 +12,21 @@ import { QUEUE_NAMES, type QueueName } from '../../queues/names.js';
  */
 export interface OutboxEventPayloads {
   'email.send': EmailMessage;
-  /** A new version was stored: run the malware scan (P-22). The scan worker arrives on Day 3. */
+  /** A new version was stored: run the malware scan (P-22). */
   'asset.scan': { workspaceId: string; assetId: string; versionId: string };
 }
 
 export type OutboxEventType = keyof OutboxEventPayloads;
 
-interface OutboxRoute {
+interface OutboxRoute<T extends OutboxEventType = OutboxEventType> {
   queue: QueueName;
+  /** Fixed job ID, so the same work is never queued twice (BR-23.1). Default: the outbox event ID. */
+  jobId?: (payload: OutboxEventPayloads[T]) => string;
   /** BullMQ job options (retries, backoff). Read at dispatch time so CFG changes apply. */
   jobOptions: () => JobsOptions;
 }
 
-export const OUTBOX_ROUTES: Record<OutboxEventType, OutboxRoute> = {
+export const OUTBOX_ROUTES: { [T in OutboxEventType]: OutboxRoute<T> } = {
   'email.send': {
     queue: QUEUE_NAMES.notifications,
     // First try + CFG-65 retries (after 1, 5 and 30 minutes; delays set in the worker).
@@ -32,6 +34,7 @@ export const OUTBOX_ROUTES: Record<OutboxEventType, OutboxRoute> = {
   },
   'asset.scan': {
     queue: QUEUE_NAMES.malwareScan,
+    jobId: (payload) => versionJobId(payload.versionId, 'scan'),
     // First try + CFG-33 retries (after 1, 5 and 15 minutes; delays set in the scan worker).
     jobOptions: () => ({ attempts: cfg.get('CFG-33').count + 1, backoff: { type: 'custom' } }),
   },

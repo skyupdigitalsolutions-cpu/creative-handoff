@@ -37,13 +37,13 @@ const TEST_MONGODB_URI =
 const TEST_REDIS_URL =
   process.env.TEST_REDIS_URL ?? withPath(dotenv.REDIS_URL, 'redis://localhost:6379/15', '/15');
 
-/** Storage: same MinIO/R2 as .env, but its own bucket "chh-test" (created by the tests). */
+/** Storage: same RustFS/R2 as .env, but its own bucket "chh-test" (created by the tests). */
 const TEST_STORAGE = {
   STORAGE_ENDPOINT: process.env.TEST_STORAGE_ENDPOINT ?? dotenv.STORAGE_ENDPOINT ?? 'http://localhost:9000',
   STORAGE_REGION: dotenv.STORAGE_REGION ?? 'us-east-1',
   STORAGE_FORCE_PATH_STYLE: 'true',
-  STORAGE_ACCESS_KEY: dotenv.STORAGE_ACCESS_KEY ?? 'minioadmin',
-  STORAGE_SECRET_KEY: dotenv.STORAGE_SECRET_KEY ?? 'minioadmin',
+  STORAGE_ACCESS_KEY: dotenv.STORAGE_ACCESS_KEY ?? 'rustfsadmin',
+  STORAGE_SECRET_KEY: dotenv.STORAGE_SECRET_KEY ?? 'rustfsadmin',
   STORAGE_BUCKET: 'chh-test',
   STORAGE_QUARANTINE_BUCKET: 'chh-test-quarantine',
 };
@@ -69,6 +69,13 @@ export default defineConfig({
       JWT_REFRESH_SECRET: 'test-refresh-secret-0123456789abcdefghijklmnopqrstuvwxyz',
       EMAIL_TRANSPORT: 'memory',
       ...TEST_STORAGE,
+      // A small fake clamd (tests/helpers/fake-clamd.ts) listens here. Set TEST_REAL_CLAMD=1 and
+      // TEST_CLAMAV_PORT=3310 to scan with the real ClamAV from docker compose instead.
+      MALWARE_SCANNER: 'clamav',
+      CLAMAV_HOST: '127.0.0.1',
+      CLAMAV_PORT: process.env.TEST_CLAMAV_PORT ?? '3399',
+      // 1 MB, so the "too large" and video-segment paths run with small test files.
+      CLAMAV_STREAM_MAX_MB: '1',
     },
     restoreMocks: true,
   },

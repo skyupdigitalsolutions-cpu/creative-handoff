@@ -11,3 +11,11 @@ export const QUEUE_NAMES = {
 } as const;
 
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
+
+/**
+ * One job per version and job type (BR-23.1): a double click or a re-sent event can never queue
+ * the same work twice. BullMQ doesn't allow ":" in custom IDs, hence "-".
+ */
+export function versionJobId(versionId: string, kind: 'scan' | 'process'): string {
+  return `${versionId}-${kind}`;
+}
