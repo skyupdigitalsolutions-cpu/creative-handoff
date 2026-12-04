@@ -1,3 +1,5 @@
+// File: src/database/plugins/tenant.plugin.ts
+
 import type { Aggregate, MongooseQueryMiddleware, Query, Schema } from 'mongoose';
 
 /**
@@ -50,9 +52,15 @@ export interface TenantPluginOptions {
 }
 
 export function tenantPlugin(schema: Schema, options: TenantPluginOptions = {}): void {
-  schema.add({
-    workspaceId: { type: String, required: true, immutable: true, index: options.index ?? true },
-  });
+  // Models may declare workspaceId themselves (so TypeScript knows the field); the plugin
+  // only adds it when it's missing. Either way it ends up required and immutable.
+  if (!schema.path('workspaceId')) {
+    schema.add({ workspaceId: { type: String, required: true, immutable: true } });
+  }
+  const path = schema.path('workspaceId');
+  path.required(true);
+  path.immutable(true);
+  if (options.index ?? true) schema.index({ workspaceId: 1 });
 
   schema.pre(QUERY_OPERATIONS, { document: false, query: true }, function (this: Query<unknown, unknown>) {
     const queryOptions = this.getOptions() as { skipTenantCheck?: boolean };

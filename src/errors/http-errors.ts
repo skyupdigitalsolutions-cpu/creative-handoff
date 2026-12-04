@@ -1,3 +1,5 @@
+// File: src/errors/http-errors.ts
+
 import type { MessageId, MessageParams } from '../shared/messages/index.js';
 
 import { AppError, type FieldError } from './app-error.js';
@@ -51,8 +53,14 @@ export const payloadTooLarge = (code: string, messageId: MessageId, extra: Extra
 export const unprocessable = (code: string, messageId: MessageId, extra: Extra = {}) =>
   new AppError({ status: 422, code, messageId, ...extra });
 
-export const tooManyRequests = (wait: string) =>
-  new AppError({ status: 429, code: 'RATE_LIMITED', messageId: 'GEN-04', params: { wait } });
+/** 429 GEN-04. `retryAfterSec` is also sent as the Retry-After header (G-18). */
+export const tooManyRequests = (wait: string, retryAfterSec?: number, code = 'RATE_LIMITED') =>
+  new AppError({
+    status: 429,
+    code,
+    messageId: 'GEN-04',
+    params: retryAfterSec === undefined ? { wait } : { wait, retryAfterSec },
+  });
 
 export const serviceUnavailable = (code = 'SERVICE_UNAVAILABLE', cause?: unknown) =>
   new AppError({ status: 503, code, messageId: 'GEN-01', cause });

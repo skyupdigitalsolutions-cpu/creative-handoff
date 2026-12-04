@@ -1,7 +1,14 @@
 // File: src/shared/messages/index.ts
 
+import { AU_MESSAGES } from './au.js';
+import { BL_MESSAGES } from './bl.js';
 import { FD_MESSAGES } from './fd.js';
 import { GEN_MESSAGES } from './gen.js';
+import { MB_MESSAGES } from './mb.js';
+import { PC_MESSAGES } from './pc.js';
+import { PR_MESSAGES } from './pr.js';
+import { UP_MESSAGES } from './up.js';
+import { WS_MESSAGES } from './ws.js';
 
 /**
  * Message catalogue (BPD §25). User-facing text is only ever produced from a message ID
@@ -10,6 +17,13 @@ import { GEN_MESSAGES } from './gen.js';
 export const MESSAGES = {
   ...GEN_MESSAGES,
   ...FD_MESSAGES,
+  ...AU_MESSAGES,
+  ...WS_MESSAGES,
+  ...MB_MESSAGES,
+  ...PR_MESSAGES,
+  ...UP_MESSAGES,
+  ...PC_MESSAGES,
+  ...BL_MESSAGES,
 } as const;
 
 export type MessageId = keyof typeof MESSAGES;

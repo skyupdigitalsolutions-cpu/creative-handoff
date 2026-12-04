@@ -1,3 +1,5 @@
+// File: src/config/env.ts
+
 import { z } from 'zod';
 
 /**
@@ -37,15 +39,23 @@ const EnvSchema = z.object({
   MONGODB_URI: z.string({ error: 'MONGODB_URI is required' }).min(1, 'MONGODB_URI is required'),
   REDIS_URL: z.string({ error: 'REDIS_URL is required' }).min(1, 'REDIS_URL is required'),
 
-  // ---------- Auth (later: Week 1 Days 3–4) ----------
-  JWT_SECRET: optionalString,
-  JWT_REFRESH_SECRET: optionalString,
+  // ---------- Auth (required from Week 1 Day 2) ----------
+  // At least 32 characters each; generate with the command in .env.example.
+  JWT_SECRET: z
+    .string({ error: 'JWT_SECRET is required (see .env.example)' })
+    .min(32, 'JWT_SECRET must be at least 32 characters'),
+  JWT_REFRESH_SECRET: z
+    .string({ error: 'JWT_REFRESH_SECRET is required (see .env.example)' })
+    .min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   LINK_TOKEN_ENCRYPTION_KEY: optionalString,
   COOKIE_DOMAIN: optionalString,
 
-  // ---------- Storage (later: Week 2) ----------
+  // ---------- Storage (Cloudflare R2 in production, MinIO locally) ----------
+  // Uploads and downloads answer 503 until these are set.
   STORAGE_ENDPOINT: optionalUrl,
   STORAGE_REGION: z.string().default('auto'),
+  // MinIO needs path-style addresses (http://host:9000/bucket/key); R2 works either way.
+  STORAGE_FORCE_PATH_STYLE: booleanFlag(true),
   STORAGE_ACCESS_KEY: optionalString,
   STORAGE_SECRET_KEY: optionalString,
   STORAGE_BUCKET: optionalString,
@@ -55,7 +65,10 @@ const EnvSchema = z.object({
   CLAMAV_HOST: z.string().default('localhost'),
   CLAMAV_PORT: z.coerce.number().int().default(3310),
 
-  // ---------- Email (later: Week 1 Days 3–4) ----------
+  // ---------- Email ----------
+  // console: print emails to the log (local development) · smtp: send through EMAIL_HOST ·
+  // memory: keep them in memory (tests only)
+  EMAIL_TRANSPORT: z.enum(['console', 'smtp', 'memory']).default('console'),
   EMAIL_HOST: optionalString,
   EMAIL_PORT: z.coerce.number().int().default(587),
   EMAIL_USER: optionalString,
@@ -86,7 +99,20 @@ function loadEnv(): Env {
     process.stderr.write(`\nInvalid environment configuration:\n${lines.join('\n')}\n\n`);
     process.exit(1);
   }
-  return Object.freeze(parsed.data);
+  const data = parsed.data;
+  if (data.NODE_ENV === 'production' && data.EMAIL_TRANSPORT !== 'smtp') {
+    process.stderr.write(
+      '\nInvalid environment configuration:\n  - EMAIL_TRANSPORT must be smtp in production\n\n',
+    );
+    process.exit(1);
+  }
+  if (data.EMAIL_TRANSPORT === 'smtp' && (!data.EMAIL_HOST || !data.EMAIL_FROM)) {
+    process.stderr.write(
+      '\nInvalid environment configuration:\n  - EMAIL_HOST and EMAIL_FROM are required when EMAIL_TRANSPORT=smtp\n\n',
+    );
+    process.exit(1);
+  }
+  return Object.freeze(data);
 }
 
 export const env: Env = loadEnv();

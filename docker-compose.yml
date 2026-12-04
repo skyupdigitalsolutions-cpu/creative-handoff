@@ -1,5 +1,15 @@
-# Local development services. Start with: docker compose up -d
-# MongoDB runs as a single-node replica set (rs0) because the API needs transactions.
+# File: docker-compose.yml
+# Local development services for Creative Handoff Hub.
+#   Start:  docker compose up -d
+#   Stop:   docker compose down          (data is kept in named volumes)
+#   Reset:  docker compose down -v       (deletes local data)
+#
+# Ports on your machine:
+#   MongoDB 27017 (single-node replica set; the app needs transactions)
+#   Redis   6390  (6379 and 6380 are used by other projects on this machine)
+#   MinIO   9000 = S3 API (stands in for Cloudflare R2), 9001 = web console
+# ClamAV is added in Week 2 Day 3.
+
 name: chh-local
 
 services:
@@ -11,25 +21,24 @@ services:
     volumes:
       - mongo-data:/data/db
     healthcheck:
-      # Initiates the replica set on first start, then reports healthy once it is PRIMARY.
+      # Initiates the replica set on first start, then reports healthy once it has a primary.
       test:
-        [
-          'CMD',
-          'mongosh',
-          '--quiet',
-          '--eval',
-          "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }",
-        ]
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }"
       interval: 5s
       timeout: 10s
-      retries: 20
       start_period: 10s
+      retries: 20
+    restart: unless-stopped
 
   redis:
     image: redis:7.4-alpine
     command: ['redis-server', '--appendonly', 'yes']
     ports:
-      - '6379:6379'
+      - '6390:6379'
     volumes:
       - redis-data:/data
     healthcheck:
@@ -37,7 +46,28 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: ['server', '/data', '--console-address', ':9001']
+    environment:
+      # Local development only. Production uses Cloudflare R2 keys from .env.
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
 
 volumes:
   mongo-data:
   redis-data:
+  minio-data:

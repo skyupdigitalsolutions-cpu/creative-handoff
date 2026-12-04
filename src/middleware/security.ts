@@ -1,3 +1,5 @@
+// File: src/middleware/security.ts
+
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express, { type RequestHandler } from 'express';
@@ -31,6 +33,11 @@ export function securityMiddleware(): RequestHandler[] {
       exposedHeaders: ['X-Request-Id', 'Retry-After'],
       maxAge: 600,
     }),
+    // API responses hold private data: never cache them, so Back after sign-out shows nothing (AC-03.3).
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    },
     express.json({ limit: '1mb' }),
     cookieParser(),
   ];

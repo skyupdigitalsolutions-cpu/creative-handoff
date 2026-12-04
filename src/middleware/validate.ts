@@ -1,15 +1,20 @@
+// File: src/middleware/validate.ts
+
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { z, ZodType } from 'zod';
 
 import type { FieldError } from '../errors/app-error.js';
 import { validationFailed } from '../errors/http-errors.js';
-import { isMessageId } from '../shared/messages/index.js';
+import { isMessageId, type MessageParams } from '../shared/messages/index.js';
 
 /**
  * Request validation (G-01). The same zod schemas are shared with the frontend, so the
  * browser and the server never disagree. Schemas set message IDs as their error text:
  *
  *   email: z.email({ error: 'FD-02' })
+ *   name: z.string().min(3, { error: msg('FD-06', { Field: 'Workspace name', min: 3, max: 50 }) })
+ *
+ * `msg()` (shared/schemas/fields.ts) packs parameters into the message as "ID|{json}".
  *
  * Usage in a route file:
  *
@@ -39,11 +44,27 @@ type ValidatedHandler<S extends RequestSchemas> = (
   next: NextFunction,
 ) => unknown;
 
+/** Reads "FD-06" or "FD-06|{\"min\":3}" into an ID and optional params. */
+function parseMessage(text: string): { id: string; params?: MessageParams } {
+  const bar = text.indexOf('|');
+  if (bar === -1) return { id: text };
+  try {
+    return { id: text.slice(0, bar), params: JSON.parse(text.slice(bar + 1)) as MessageParams };
+  } catch {
+    return { id: text.slice(0, bar) };
+  }
+}
+
 function toFieldErrors(location: string, issues: z.core.$ZodIssue[]): FieldError[] {
   return issues.map((issue): FieldError => {
     const path = issue.path.map(String).join('.');
     const field = location === 'body' ? path || 'body' : `${location}.${path}`.replace(/\.$/, '');
-    if (isMessageId(issue.message)) return { field, messageId: issue.message };
+    const parsed = parseMessage(issue.message);
+    if (isMessageId(parsed.id)) {
+      return parsed.params
+        ? { field, messageId: parsed.id, params: parsed.params }
+        : { field, messageId: parsed.id };
+    }
     // Schema without a message ID: missing values get FD-07, anything else the generic banner text.
     const missing = issue.code === 'invalid_type' && issue.input === undefined;
     if (missing) return { field, messageId: 'FD-07', params: { Field: path || location } };

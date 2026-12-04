@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { AppError, isAppError } from '../errors/app-error.js';
 import { logger } from '../lib/logger.js';
-import { formatMessage, type MessageParams } from '../shared/messages/index.js';
+import { formatMessage, MESSAGES, type MessageParams } from '../shared/messages/index.js';
 
 /**
  * Error response format (G-06), used for every failure:
@@ -64,7 +64,9 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   const requestId = req.requestId ?? 'unknown';
 
   let params: MessageParams | undefined = appError.params;
-  if (appError.messageId === 'GEN-99' || appError.messageId === 'GEN-12') {
+  // Any message that mentions the support address or a reference gets them filled in.
+  const text: string = MESSAGES[appError.messageId];
+  if (text.includes('{supportEmail}') || text.includes('{requestId}')) {
     params = { ...params, supportEmail: env.SUPPORT_EMAIL, requestId };
   }
 
