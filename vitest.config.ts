@@ -76,6 +76,12 @@ export default defineConfig({
       CLAMAV_PORT: process.env.TEST_CLAMAV_PORT ?? '3399',
       // 1 MB, so the "too large" and video-segment paths run with small test files.
       CLAMAV_STREAM_MAX_MB: '1',
+      // Upload start still accepts normal-sized test files of every type.
+      UPLOAD_NON_VIDEO_MAX_MB: '2000',
+      // Public transfer human check: a fake Turnstile server (tests/helpers/fake-turnstile.ts).
+      HUMAN_CHECK: 'turnstile',
+      TURNSTILE_SECRET_KEY: 'test-secret',
+      TURNSTILE_VERIFY_URL: 'http://127.0.0.1:3398/siteverify',
     },
     restoreMocks: true,
   },

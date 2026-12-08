@@ -18,6 +18,7 @@ import {
   TrashProjectBody,
   UpdateProjectBody,
 } from '../../shared/schemas/projects.js';
+import { listTrashedAssets } from '../assets/asset-trash.service.js';
 import { actorFromRequest } from '../audit/audit.service.js';
 import { createFolder, deleteFolder, listFolders, renameFolder } from '../folders/folder.service.js';
 import { createTag, deleteTag, listTags, renameTag } from '../tags/tag.service.js';
@@ -112,12 +113,14 @@ export const restoreProjectHandler = validated({ params: ProjectParams }, async 
   });
 });
 
-/** GET /w/:slug/trash — P-20 step 3. */
+/** GET /w/:slug/trash — P-20 step 3: projects and assets in Trash, most recently deleted first. */
 export const listTrashHandler: RequestHandler = async (req, res) => {
-  res.json({
-    items: await listTrash(ctx(req).workspaceId),
-    retentionDays: Math.round(cfg.get('CFG-18') / 86_400),
-  });
+  const workspaceId = ctx(req).workspaceId;
+  const [projects, assets] = await Promise.all([listTrash(workspaceId), listTrashedAssets(workspaceId)]);
+  const items = [...projects, ...assets].sort(
+    (a, b) => (b.trashedAt?.getTime() ?? 0) - (a.trashedAt?.getTime() ?? 0),
+  );
+  res.json({ items, retentionDays: Math.round(cfg.get('CFG-18') / 86_400) });
 };
 
 // ---------- Folders (P-18) ----------

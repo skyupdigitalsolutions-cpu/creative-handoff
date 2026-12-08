@@ -12,14 +12,15 @@ import { createMediaWorker } from './workers/media.worker.js';
 import { createNotificationsWorker } from './workers/notifications.worker.js';
 import { startOutboxRelay } from './workers/outbox-relay.js';
 import { createScanWorker } from './workers/scan.worker.js';
+import { createTransferScanWorker } from './workers/transfer-scan.worker.js';
 
 /**
  * Background worker process (PRD §13). Run it next to the API:
  *   npm run dev:worker          (development)
  *   node dist/worker.js         (production, same Docker image as the API)
  *
- * Runs the outbox relay and the notifications, clean-up (every CFG-77), malware-scan and preview
- * workers. Export and link-expiry workers are added in Weeks 3–4.
+ * Runs the outbox relay and the notifications, clean-up (every CFG-77), malware-scan, preview
+ * and public-transfer scan workers. Export and link-expiry workers are added in Weeks 3–4.
  */
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -35,6 +36,7 @@ async function start() {
     createCleanupWorker(),
     createScanWorker(),
     createMediaWorker(),
+    createTransferScanWorker(),
   ];
   await scheduleCleanup();
 

@@ -5,6 +5,7 @@ import { withTransaction } from '../../database/transaction.js';
 import { AppError } from '../../errors/app-error.js';
 import { notFound, revisionConflict } from '../../errors/http-errors.js';
 import { formatIstDateTime } from '../../utils/dates.js';
+import { countAssetsInFolder } from '../assets/asset.service.js';
 import { recordAudit, type AuditActor } from '../audit/audit.service.js';
 import { requireReadableProject, requireWritableProject } from '../projects/project.service.js';
 
@@ -171,7 +172,7 @@ export async function renameFolder(input: {
   }
 }
 
-/** Delete only when empty (PR-11). Counts sub-folders now; assets are added in Week 2. */
+/** Delete only when empty (PR-11): no sub-folders and no assets (Active or in Trash). */
 export async function deleteFolder(input: {
   workspaceId: string;
   projectId: string;
@@ -186,10 +187,9 @@ export async function deleteFolder(input: {
   }).lean();
   if (!folder) throw notFound('FOLDER_NOT_FOUND');
 
-  const children = await Folder.countDocuments({
-    workspaceId: input.workspaceId,
-    parentFolderId: folder._id,
-  });
+  const children =
+    (await Folder.countDocuments({ workspaceId: input.workspaceId, parentFolderId: folder._id })) +
+    (await countAssetsInFolder(input.workspaceId, folder._id));
   if (children > 0) {
     throw new AppError({
       status: 409,
@@ -228,4 +228,14 @@ export async function folderExistsInProject(
   folderId: string,
 ): Promise<boolean> {
   return Boolean(await Folder.exists({ workspaceId, projectId, _id: folderId }));
+}
+
+/** A folder of this project, or null (moving assets, P-27; BR-27.1 keeps moves inside one project). */
+export async function findProjectFolder(
+  workspaceId: string,
+  projectId: string,
+  folderId: string,
+): Promise<{ id: string; name: string } | null> {
+  const row = await Folder.findOne({ workspaceId, projectId, _id: folderId }).select({ name: 1 }).lean();
+  return row ? { id: row._id, name: row.name } : null;
 }

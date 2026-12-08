@@ -6,10 +6,13 @@ import { cfg } from '../../config/cfg.service.js';
 import { withTransaction } from '../../database/transaction.js';
 import { AppError } from '../../errors/app-error.js';
 import { forbidden, notFound, revisionConflict } from '../../errors/http-errors.js';
+import { logger } from '../../lib/logger.js';
 import type { PermissionScope } from '../../permissions/matrix.js';
 import type { ProjectState, WorkStatus } from '../../shared/enums/index.js';
 import { formatIstDate, formatIstDateTime } from '../../utils/dates.js';
 import { containsRegex, decodeCursor, encodeCursor, pageSize, type Page } from '../../utils/pagination.js';
+import { countActiveAssetsByProject } from '../assets/asset.service.js';
+import { pauseProjectLinks, resumeProjectLinks } from '../review-links/review-link-state.service.js';
 import { recordAudit, systemActor, type AuditActor } from '../audit/audit.service.js';
 import { displayName, findUsersByIds } from '../users/user.service.js';
 
@@ -20,13 +23,14 @@ import { nameKeyOf, Project, type ProjectDoc } from './project.model.js';
  * so every write in an archived project is refused with PR-02 (BR-19.1) and every API treats a
  * trashed project as not found (BR-20.1).
  *
- * Review links (paused on archive/trash) and assets (counted, purged) are wired in from Week 2;
- * the places are marked "Week 2" below.
+ * Review links are paused on archive/trash and resumed on unarchive/restore (§4.8); assets are
+ * counted and purged with the project.
  */
 
 type ProjectRow = Pick<
   ProjectDoc,
   | '_id'
+  | 'workspaceId'
   | 'name'
   | 'clientName'
   | 'description'
@@ -50,12 +54,20 @@ export interface ProjectView {
   updatedAt: Date;
   archivedAt: Date | null;
   rev: number;
-  /** For the PR-03 / PR-06 dialogs. Filled in from Week 2 (assets, review links). */
+  /** For the PR-03 / PR-06 dialogs and project cards. Review links are counted from Week 2 Day 6. */
   counts: { assets: number; activeReviewLinks: number };
 }
 
 async function toViews(rows: ProjectRow[]): Promise<ProjectView[]> {
-  const users = await findUsersByIds(rows.map((r) => r.createdBy));
+  const [users, assetCounts] = await Promise.all([
+    findUsersByIds(rows.map((r) => r.createdBy)),
+    rows.length
+      ? countActiveAssetsByProject(
+          rows[0]!.workspaceId,
+          rows.map((r) => r._id),
+        )
+      : new Map<string, number>(),
+  ]);
   return rows.map((r) => ({
     id: r._id,
     name: r.name,
@@ -69,7 +81,7 @@ async function toViews(rows: ProjectRow[]): Promise<ProjectView[]> {
     updatedAt: r.updatedAt,
     archivedAt: r.archivedAt ?? null,
     rev: r.rev ?? 0,
-    counts: { assets: 0, activeReviewLinks: 0 },
+    counts: { assets: assetCounts.get(r._id) ?? 0, activeReviewLinks: 0 },
   }));
 }
 
@@ -315,8 +327,10 @@ async function moveState(input: {
       { returnDocument: 'after', session },
     ).lean();
     if (!row) throw new AppError({ status: 409, code: 'PROJECT_STATE_CHANGED', messageId: 'GEN-01' });
-    // Week 2: archive pauses the project's Active review links; unarchive re-activates
-    // Paused links whose expiry hasn't passed (AC-19.2).
+    // Archive pauses the project's Active review links; unarchive re-activates Paused links
+    // whose expiry hasn't passed (AC-19.2).
+    if (input.action === 'PROJECT_ARCHIVED') await pauseProjectLinks(input.workspaceId, current._id, session);
+    else await resumeProjectLinks(input.workspaceId, current._id, session);
     await recordAudit(
       input.actor,
       { action: input.action, workspaceId: input.workspaceId, entityType: 'project', entityId: current._id },
@@ -384,7 +398,8 @@ export async function trashProject(input: {
       { returnDocument: 'after', session },
     ).lean();
     if (!row) throw notFound('PROJECT_NOT_FOUND');
-    // Week 2: the project's review links become Paused.
+    // The project's review links become Paused (guests see RV-03).
+    await pauseProjectLinks(input.workspaceId, current._id, session);
     await recordAudit(
       input.actor,
       {
@@ -458,6 +473,8 @@ export async function restoreProject(
     ).lean();
     if (!row) throw notFound('PROJECT_NOT_FOUND');
     // Week 2: links whose expiry hasn't passed become Active again (only if back to Active).
+    // Back to Active: its Paused review links resume (or show Expired). Archived: they stay Paused.
+    if (row.state === 'active') await resumeProjectLinks(workspaceId, current._id, session);
     await recordAudit(
       actor,
       {
@@ -482,7 +499,7 @@ export interface TrashItem {
   deletesOn: Date | null;
 }
 
-/** Trash page (P-20 step 3). Assets in Trash join this list in Week 2. */
+/** Projects on the Trash page (P-20 step 3); the controller adds assets in Trash (P-28). */
 export async function listTrash(workspaceId: string): Promise<TrashItem[]> {
   const rows = await Project.find({ workspaceId, state: 'in_trash' }).sort({ trashedAt: -1 }).lean();
   const users = await findUsersByIds(rows.map((r) => r.trashedBy).filter((id): id is string => Boolean(id)));
@@ -502,7 +519,8 @@ export async function listTrash(workspaceId: string): Promise<TrashItem[]> {
 /**
  * Purge job (P-20 step 5): deletes projects whose Trash period has ended. Runs in the worker
  * every CFG-77. Reads across workspaces, so it opts out of the tenant check explicitly.
- * Week 2 adds deleting the project's assets, versions, files, previews, links and exports.
+ * `deleteChildren` removes the project's assets (files, previews, versions) and folders first;
+ * review links and exports join it in Weeks 2–3.
  */
 export async function purgeExpiredProjects(
   now = new Date(),
@@ -515,7 +533,15 @@ export async function purgeExpiredProjects(
     .lean();
   let purged = 0;
   for (const project of due) {
-    if (deleteChildren) await deleteChildren(project.workspaceId, project._id);
+    if (deleteChildren) {
+      try {
+        await deleteChildren(project.workspaceId, project._id);
+      } catch (error) {
+        // Keep the project (and what's left of it) for the next run rather than orphan files.
+        logger.error({ err: error, projectId: project._id }, 'Project purge failed; will retry next run');
+        continue;
+      }
+    }
     const result = await Project.deleteOne({
       workspaceId: project.workspaceId,
       _id: project._id,
@@ -536,6 +562,15 @@ export async function purgeExpiredProjects(
 }
 
 /** Project name for messages and emails, whatever its state; null when it no longer exists. */
+/** Name and state for the guest review checks (P-33 step 1). */
+export async function findProjectBrief(
+  workspaceId: string,
+  projectId: string,
+): Promise<{ id: string; name: string; state: ProjectState } | null> {
+  const row = await Project.findOne({ workspaceId, _id: projectId }).select({ name: 1, state: 1 }).lean();
+  return row ? { id: row._id, name: row.name, state: row.state } : null;
+}
+
 export async function findProjectName(workspaceId: string, projectId: string): Promise<string | null> {
   const row = await Project.findOne({ workspaceId, _id: projectId }).select({ name: 1 }).lean();
   return row?.name ?? null;

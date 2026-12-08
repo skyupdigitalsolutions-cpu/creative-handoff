@@ -3,19 +3,20 @@
 import { withTransaction } from '../../database/transaction.js';
 import { AppError } from '../../errors/app-error.js';
 import { notFound } from '../../errors/http-errors.js';
+import { countAssetsByTag, removeTagFromAssets } from '../assets/asset.service.js';
 import { recordAudit, type AuditActor } from '../audit/audit.service.js';
 
 import { Tag } from './tag.model.js';
 
 /**
- * Workspace tags (P-18). Usage counts and removing a deleted tag from assets are wired in with
- * assets (Week 2); `findOrCreateTags` is what the asset details form uses (P-25, P-27).
+ * Workspace tags (P-18). Usage counts every asset using the tag (including assets in Trash);
+ * deleting a tag removes it from those assets. `findOrCreateTags` is what tagging uses (P-25, P-27).
  */
 
 export interface TagView {
   id: string;
   name: string;
-  /** Number of assets using the tag (from Week 2). */
+  /** Number of assets using the tag (PR-13 dialog). */
   usage: number;
 }
 
@@ -31,8 +32,11 @@ const nameTaken = (name: string) =>
 const isDuplicateKey = (error: unknown) => (error as { code?: number }).code === 11000;
 
 export async function listTags(workspaceId: string): Promise<TagView[]> {
-  const rows = await Tag.find({ workspaceId }).sort({ name: 1 }).lean();
-  return rows.map((t) => ({ id: t._id, name: t.name, usage: 0 }));
+  const [rows, usage] = await Promise.all([
+    Tag.find({ workspaceId }).sort({ name: 1 }).lean(),
+    countAssetsByTag(workspaceId),
+  ]);
+  return rows.map((t) => ({ id: t._id, name: t.name, usage: usage.get(t._id) ?? 0 }));
 }
 
 export async function createTag(input: {
@@ -77,7 +81,8 @@ export async function renameTag(input: {
 }): Promise<TagView> {
   const current = await Tag.findOne({ workspaceId: input.workspaceId, _id: input.tagId }).lean();
   if (!current) throw notFound('TAG_NOT_FOUND');
-  if (current.name === input.name) return { id: current._id, name: current.name, usage: 0 };
+  const usage = (await countAssetsByTag(input.workspaceId)).get(current._id) ?? 0;
+  if (current.name === input.name) return { id: current._id, name: current.name, usage };
   try {
     await withTransaction(async (session) => {
       await Tag.updateOne(
@@ -101,10 +106,10 @@ export async function renameTag(input: {
     if (isDuplicateKey(error)) throw nameTaken(input.name);
     throw error;
   }
-  return { id: current._id, name: input.name, usage: 0 };
+  return { id: current._id, name: input.name, usage };
 }
 
-/** Delete (after the PR-13 confirmation in the UI). Week 2 also removes it from assets. */
+/** Delete (after the PR-13 confirmation in the UI); the tag is removed from every asset. */
 export async function deleteTag(input: {
   workspaceId: string;
   tagId: string;
@@ -116,6 +121,7 @@ export async function deleteTag(input: {
       { session },
     ).lean();
     if (!tag) throw notFound('TAG_NOT_FOUND');
+    await removeTagFromAssets(input.workspaceId, tag._id, session);
     await recordAudit(
       input.actor,
       {
@@ -147,4 +153,28 @@ export async function findOrCreateTags(
     if (tag) ids.push(tag._id);
   }
   return ids;
+}
+
+/** Tag names by ID, for asset cards (P-24). */
+export async function findTagsByIds(workspaceId: string, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await Tag.find({ workspaceId, _id: { $in: [...new Set(ids)] } })
+    .select({ name: 1 })
+    .lean();
+  return new Map(rows.map((t) => [t._id, t.name]));
+}
+
+/** IDs of tags whose name contains the search text (library search, P-24 step 3). */
+export async function findTagIdsMatching(workspaceId: string, pattern: RegExp): Promise<string[]> {
+  const rows = await Tag.find({ workspaceId, name: pattern }).select({ _id: 1 }).limit(500).lean();
+  return rows.map((t) => t._id);
+}
+
+/** IDs of existing tags with these names; unknown names are ignored (removing tags, P-27). */
+export async function findTagIdsByNames(workspaceId: string, names: string[]): Promise<string[]> {
+  if (names.length === 0) return [];
+  const rows = await Tag.find({ workspaceId, name: { $in: [...new Set(names)] } })
+    .select({ _id: 1 })
+    .lean();
+  return rows.map((t) => t._id);
 }

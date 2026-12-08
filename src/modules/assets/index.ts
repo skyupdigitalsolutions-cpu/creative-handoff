@@ -2,5 +2,5 @@
 
 import './assets.openapi.js';
 
-export { createAssetRoutes } from './assets.routes.js';
+export { createAssetRoutes, createProjectAssetRoutes } from './assets.routes.js';
 export { purgeQuarantinedFiles, sweepStalledVersions } from './processing.service.js';

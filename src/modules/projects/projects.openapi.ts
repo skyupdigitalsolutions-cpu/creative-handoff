@@ -160,7 +160,7 @@ registry.registerPath({
   method: 'get',
   path: '/w/{slug}/trash',
   tags: ['Projects'],
-  summary: 'Trash: items with their deletion date (P-20)',
+  summary: 'Trash: projects and assets with their deletion date (P-20, P-28)',
   security,
   request: { params: slug },
   responses: {
@@ -170,9 +170,13 @@ registry.registerPath({
         z.object({
           items: z.array(
             z.object({
-              type: z.literal('project'),
+              type: z.enum(['project', 'asset']),
               id: z.string(),
               name: z.string(),
+              project: z
+                .object({ id: z.string(), name: z.string() })
+                .optional()
+                .openapi({ description: 'For assets: the project they belong to.' }),
               trashedAt: z.string().nullable(),
               trashedBy: z.object({ id: z.string().nullable(), name: z.string() }),
               deletesOn: z.string().nullable(),

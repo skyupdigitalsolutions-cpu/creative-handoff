@@ -81,3 +81,48 @@ export type ReviewState = (typeof REVIEW_STATES)[number];
 
 export const ASSET_STATES = ['active', 'in_trash'] as const;
 export type AssetState = (typeof ASSET_STATES)[number];
+
+/** Library filter "file kind" (P-24 step 4). */
+export const FILE_KINDS = ['image', 'video', 'pdf', 'source'] as const;
+export type FileKind = (typeof FILE_KINDS)[number];
+
+const KIND_BY_EXTENSION: Record<string, FileKind> = {
+  jpg: 'image',
+  jpeg: 'image',
+  png: 'image',
+  webp: 'image',
+  gif: 'image',
+  mp4: 'video',
+  mov: 'video',
+  webm: 'video',
+  pdf: 'pdf',
+};
+
+/** PSD, AI, ZIP and anything else allowed later count as "Source file". */
+export const fileKindOf = (extension: string): FileKind =>
+  KIND_BY_EXTENSION[extension.toLowerCase()] ?? 'source';
+
+/** Public Quick Transfer (BPD §4.9, P-48 / P-49). */
+export const TRANSFER_STATES = ['uploading', 'checking', 'active', 'blocked', 'expired', 'deleted'] as const;
+export type TransferState = (typeof TRANSFER_STATES)[number];
+
+/**
+ * One file in a transfer: uploading → uploaded → clean (downloadable), or infected / failed
+ * (removed, TR-09), or rejected (failed the size or real-type check when its upload finished).
+ */
+export const TRANSFER_FILE_STATES = [
+  'uploading',
+  'uploaded',
+  'clean',
+  'infected',
+  'failed',
+  'rejected',
+] as const;
+export type TransferFileState = (typeof TRANSFER_FILE_STATES)[number];
+
+/** Review link states (BPD §4.8). Expired is also shown as soon as expiresAt passes. */
+export const REVIEW_LINK_STATES = ['active', 'paused', 'expired', 'revoked'] as const;
+export type ReviewLinkState = (typeof REVIEW_LINK_STATES)[number];
+
+export const REVIEW_LINK_TARGETS = ['assets', 'project'] as const;
+export type ReviewLinkTarget = (typeof REVIEW_LINK_TARGETS)[number];

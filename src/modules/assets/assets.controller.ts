@@ -4,16 +4,145 @@ import type { Request, Response } from 'express';
 
 import { notFound } from '../../errors/http-errors.js';
 import { validated } from '../../middleware/validate.js';
-import { formatMessage } from '../../shared/messages/index.js';
-import { VersionParams } from '../../shared/schemas/assets.js';
+import { formatMessage, type MessageId, type MessageParams } from '../../shared/messages/index.js';
+import {
+  AssetParams,
+  ListAssetsQuery,
+  MoveAssetsBody,
+  ProjectAssetsParams,
+  RenameAssetBody,
+  TagAssetsBody,
+  VersionParams,
+} from '../../shared/schemas/assets.js';
 import { actorFromRequest } from '../audit/audit.service.js';
 
+import { restoreAsset, trashAsset, trashConfirmation } from './asset-trash.service.js';
+import {
+  createDownloadUrl,
+  getAssetDetail,
+  listAssets,
+  moveAssets,
+  renameAsset,
+  tagAssets,
+} from './library.service.js';
 import { getVersionView, retryPreview, retryScan, type VersionView } from './processing.service.js';
 
 function ctx(req: Request) {
   if (!req.workspace || !req.auth || !req.membership) throw notFound('WORKSPACE_NOT_FOUND');
-  return { workspaceId: req.workspace.id, userId: req.auth.userId, scope: req.permissionScope ?? 'own' };
+  return {
+    workspaceId: req.workspace.id,
+    userId: req.auth.userId,
+    scope: req.permissionScope ?? 'own',
+    actor: actorFromRequest(req),
+  };
 }
+
+const notice = (messageId: MessageId, params: MessageParams = {}) => ({
+  messageId,
+  message: formatMessage(messageId, params),
+  params,
+});
+
+// ---------- P-24 library ----------
+
+/** GET /w/:slug/projects/:projectId/assets — grid / list with search, filters, sort, paging. */
+export const listAssetsHandler = validated(
+  { params: ProjectAssetsParams, query: ListAssetsQuery },
+  async ({ params, query }, req, res) => {
+    const page = await listAssets({
+      workspaceId: ctx(req).workspaceId,
+      projectId: params.projectId,
+      ...query,
+    });
+    res.json({ ...page, notice: page.empty ? notice(page.empty) : null });
+  },
+);
+
+/** GET /w/:slug/assets/:assetId — the Asset page: card, versions, and the version shown first. */
+export const assetDetailHandler = validated({ params: AssetParams }, async ({ params }, req, res) => {
+  const detail = await getAssetDetail(ctx(req).workspaceId, params.assetId);
+  res.json({
+    ...detail,
+    // Text for the delete dialog (P-28 step 1).
+    trashConfirmation: notice('AL-06', trashConfirmation(detail.asset.name, detail.versions.length)),
+  });
+});
+
+/** POST …/versions/:versionId/download — short-lived address of the original (P-24 step 8). */
+export const downloadHandler = validated({ params: VersionParams }, async ({ params }, req, res) => {
+  const c = ctx(req);
+  res.json(await createDownloadUrl({ ...params, workspaceId: c.workspaceId, actor: c.actor }));
+});
+
+// ---------- P-27 organise ----------
+
+/** PATCH /w/:slug/assets/:assetId — rename (rev check, G-10). */
+export const renameAssetHandler = validated(
+  { params: AssetParams, body: RenameAssetBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    const asset = await renameAsset({
+      workspaceId: c.workspaceId,
+      assetId: params.assetId,
+      ...body,
+      actor: c.actor,
+    });
+    res.json({ asset, ...notice('GEN-11') });
+  },
+);
+
+/** POST /w/:slug/projects/:projectId/assets/move — AL-10. */
+export const moveAssetsHandler = validated(
+  { params: ProjectAssetsParams, body: MoveAssetsBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    const result = await moveAssets({
+      ...body,
+      workspaceId: c.workspaceId,
+      projectId: params.projectId,
+      actor: c.actor,
+    });
+    res.json({ moved: result.moved, ...notice('AL-10', { n: result.moved, folder: result.folderName }) });
+  },
+);
+
+/** POST /w/:slug/projects/:projectId/assets/tags — add / remove tags; FD-25 lists skipped assets. */
+export const tagAssetsHandler = validated(
+  { params: ProjectAssetsParams, body: TagAssetsBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    const result = await tagAssets({
+      ...body,
+      workspaceId: c.workspaceId,
+      projectId: params.projectId,
+      userId: c.userId,
+      actor: c.actor,
+    });
+    res.json({
+      updated: result.updated,
+      skipped: result.skipped,
+      ...(result.skipped.length ? notice('FD-25', { max: result.maxTags, items: 'tags' }) : notice('GEN-11')),
+    });
+  },
+);
+
+// ---------- P-28 Trash ----------
+
+/** DELETE /w/:slug/assets/:assetId — move to Trash (AL-05 with Undo = restore). */
+export const trashAssetHandler = validated({ params: AssetParams }, async ({ params }, req, res) => {
+  const c = ctx(req);
+  const result = await trashAsset({ ...c, assetId: params.assetId });
+  res.json({ ...result, ...notice('AL-05', { name: result.name, date: result.date }) });
+});
+
+/** POST /w/:slug/assets/:assetId/restore — AL-08 (Owner, Admin). */
+export const restoreAssetHandler = validated({ params: AssetParams }, async ({ params }, req, res) => {
+  const c = ctx(req);
+  const result = await restoreAsset({ workspaceId: c.workspaceId, assetId: params.assetId, actor: c.actor });
+  res.json({ ...result, ...notice('AL-08', { name: result.name }) });
+});
+
+// ---------- P-22 / P-23 processing ----------
 
 /** GET /w/:slug/assets/:assetId/versions/:versionId — state, notice and preview addresses. */
 export const versionStatusHandler = validated({ params: VersionParams }, async ({ params }, req, res) => {
@@ -26,21 +155,17 @@ function sendRetryResult(res: Response, result: { view: VersionView; queued: boo
     res.json({ version: result.view, notice: null });
     return;
   }
-  const params = { fileName: result.view.fileName };
-  res.status(202).json({
-    version: result.view,
-    notice: { messageId: 'PC-06', message: formatMessage('PC-06', params), params },
-  });
+  res.status(202).json({ version: result.view, notice: notice('PC-06', { fileName: result.view.fileName }) });
 }
 
 /** POST …/retry-scan — P-23 after Scan failed. */
 export const retryScanHandler = validated({ params: VersionParams }, async ({ params }, req, res) => {
   const c = ctx(req);
-  sendRetryResult(res, await retryScan({ ...c, ...params, actor: actorFromRequest(req) }));
+  sendRetryResult(res, await retryScan({ ...c, ...params }));
 });
 
 /** POST …/retry-preview — P-23 after making the preview failed. */
 export const retryPreviewHandler = validated({ params: VersionParams }, async ({ params }, req, res) => {
   const c = ctx(req);
-  sendRetryResult(res, await retryPreview({ ...c, ...params, actor: actorFromRequest(req) }));
+  sendRetryResult(res, await retryPreview({ ...c, ...params }));
 });

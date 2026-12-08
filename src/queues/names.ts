@@ -5,6 +5,8 @@ export const QUEUE_NAMES = {
   notifications: 'notifications',
   mediaProcessing: 'media-processing',
   malwareScan: 'malware-scan',
+  /** Public Quick Transfer files (P-48 step 4): scan only, no previews. */
+  transferScan: 'transfer-scan',
   exports: 'exports',
   linkExpiry: 'link-expiry',
   cleanup: 'cleanup',
@@ -18,4 +20,9 @@ export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
  */
 export function versionJobId(versionId: string, kind: 'scan' | 'process'): string {
   return `${versionId}-${kind}`;
+}
+
+/** One scan job per transfer file. */
+export function transferFileJobId(transferId: string, fileId: string): string {
+  return `${transferId}-${fileId}`;
 }

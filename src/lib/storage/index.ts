@@ -319,3 +319,16 @@ export async function deleteFromQuarantine(key: string): Promise<void> {
     logger.warn({ err: error, key }, 'Delete from quarantine failed');
   });
 }
+
+/**
+ * Deletes an object and reports failures (purge jobs, P-20 / P-28): the database rows are
+ * removed only after their files are gone, so a storage error must stop the purge and let the
+ * next run try again. Deleting a missing object is not an error.
+ */
+export async function deleteObjectOrThrow(
+  key: string,
+  bucket: 'main' | 'quarantine' = 'main',
+): Promise<void> {
+  const { client: c, bucket: main } = s3();
+  await c.send(new DeleteObjectCommand({ Bucket: bucket === 'main' ? main : quarantineBucket(), Key: key }));
+}

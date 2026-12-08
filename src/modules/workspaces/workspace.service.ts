@@ -429,3 +429,31 @@ export async function commitStorage(
     planCode: row.planCode,
   };
 }
+
+/** What guest review pages need about a workspace (P-33 step 1 and step 4). */
+export interface WorkspaceForReview {
+  id: string;
+  name: string;
+  state: WorkspaceState;
+  planCode: PlanCode;
+  logoKey: string | null;
+  brandColour: string | null;
+  settings: Record<string, unknown>;
+}
+
+export async function findWorkspaceForReview(id: string): Promise<WorkspaceForReview | null> {
+  const row = await Workspace.findById(id)
+    .select({ name: 1, state: 1, planCode: 1, logoKey: 1, brandColour: 1, settings: 1 })
+    .lean();
+  return row
+    ? {
+        id: row._id,
+        name: row.name,
+        state: row.state,
+        planCode: row.planCode,
+        logoKey: row.logoKey ?? null,
+        brandColour: row.brandColour ?? null,
+        settings: (row.settings ?? {}) as Record<string, unknown>,
+      }
+    : null;
+}

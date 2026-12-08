@@ -34,6 +34,7 @@ import { formatMessage, type MessageId } from '../../shared/messages/index.js';
 import { formatBytes } from '../../utils/bytes.js';
 import { recordAudit, systemActor, type AuditActor } from '../audit/audit.service.js';
 import { listManagerUserIds } from '../members/membership.service.js';
+import { isAssetInActiveLink } from '../review-links/review-link-state.service.js';
 import { enqueueOutbox } from '../outbox/outbox.service.js';
 import {
   findProjectName,
@@ -45,6 +46,7 @@ import { adjustStorageUsed, findWorkspaceBrief } from '../workspaces/workspace.s
 
 import { AssetVersion, type AssetVersionDoc } from './asset-version.model.js';
 import { Asset } from './asset.model.js';
+import { syncCurrentReviewState, syncLatestProcessingState } from './asset.service.js';
 
 /**
  * Scanning and previews (P-22) and retrying them (P-23).
@@ -90,11 +92,16 @@ async function transition(
   set: Record<string, unknown>,
   session?: ClientSession,
 ): Promise<AssetVersionDoc | null> {
-  return AssetVersion.findOneAndUpdate(
+  const row = await AssetVersion.findOneAndUpdate(
     { workspaceId: version.workspaceId, _id: version._id, processingState: { $in: from } },
     { $set: set },
     { returnDocument: 'after', ...(session ? { session } : {}) },
   ).lean();
+  // The library shows the newest version's state as a badge and filters by it (P-24).
+  if (row && typeof set.processingState === 'string') {
+    await syncLatestProcessingState(row, row.processingState, session);
+  }
+  return row;
 }
 
 async function loadVersion(data: VersionJobData): Promise<AssetVersionDoc | null> {
@@ -117,12 +124,17 @@ async function updateCurrentVersion(
     .session(session ?? null)
     .lean();
   if (!top) return;
-  await Asset.updateOne(
+  const changed = await Asset.findOneAndUpdate(
     { workspaceId, _id: assetId, currentVersionId: { $ne: top._id } },
     { $set: { currentVersionId: top._id } },
-    session ? { session } : {},
-  );
-  // Week 3: recalculate the review state (Section 4.7) when the current version changes.
+    { ...(session ? { session } : {}), returnDocument: 'after' },
+  )
+    .select({ projectId: 1 })
+    .lean();
+  if (!changed) return;
+  // §4.7: the new current version is In review if the asset is in an Active review link.
+  const inLink = await isAssetInActiveLink(workspaceId, changed.projectId, assetId, session);
+  await syncCurrentReviewState(workspaceId, assetId, top._id, inLink, session);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -441,7 +453,13 @@ export interface VersionView {
     pages: number | null;
   } | null;
   /** Short-lived addresses (CFG-31). Only for Available versions (BR-22.1). */
-  urls: { thumbnail: string | null; preview: string | null; poster: string | null } | null;
+  urls: {
+    thumbnail: string | null;
+    preview: string | null;
+    poster: string | null;
+    /** Videos play the original file (no transcoding). */
+    playback: string | null;
+  } | null;
   uploadedBy: { id: string; name: string };
   createdAt: Date;
 }
@@ -467,12 +485,13 @@ async function toView(version: AssetVersionDoc, currentVersionId: string | null)
     const ttl = cfg.get('CFG-31').downloadSec;
     const sign = (key: string | null | undefined) =>
       key ? presignGetObject(key, ttl) : Promise.resolve(null);
-    const [thumbnail, preview, poster] = await Promise.all([
+    const [thumbnail, preview, poster, playback] = await Promise.all([
       sign(version.previewKeys?.thumbnail),
       sign(version.previewKeys?.preview),
       sign(version.previewKeys?.poster),
+      previewKindFor(version.fileType) === 'video' ? sign(version.storageKey) : Promise.resolve(null),
     ]);
-    urls = { thumbnail, preview, poster };
+    urls = { thumbnail, preview, poster, playback };
   }
   const m = version.media;
   return {

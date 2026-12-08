@@ -6,6 +6,7 @@ import { AppError } from '../../errors/app-error.js';
 import { notFound } from '../../errors/http-errors.js';
 import { contentMatchesExtension, extensionOf, mimeTypeFor } from '../../lib/file-type.js';
 import { logger } from '../../lib/logger.js';
+import { maxScannableBytes } from '../../lib/scanner/index.js';
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -165,7 +166,8 @@ export async function startUpload(input: {
   if (!allowedExtensions().includes(extension)) throw fieldError('FD-17', { fileName, typeList: typeList() });
   if (sizeBytes <= 0) throw fieldError('FD-19', { fileName });
   const plan = cfg.get('CFG-60')[workspace.planCode];
-  const maxFile = Math.min(plan.maxFileBytes, cfg.get('CFG-25'));
+  // Plan limit, hard limit, and what the malware scanner can check for this type.
+  const maxFile = Math.min(plan.maxFileBytes, cfg.get('CFG-25'), maxScannableBytes(extension));
   if (sizeBytes > maxFile) {
     throw fieldError('FD-18', { fileName, size: formatBytes(sizeBytes), max: formatBytes(maxFile) });
   }

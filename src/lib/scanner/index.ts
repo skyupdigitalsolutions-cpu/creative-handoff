@@ -40,6 +40,16 @@ export function streamLimitBytes(): number {
   return env.CLAMAV_STREAM_MAX_MB * MiB;
 }
 
+/**
+ * Largest file of this type that can be scanned (project decision, Week 2 Day 4): videos are
+ * scanned in overlapping parts, so any size works; everything else must fit one ClamAV stream
+ * (2 GB), so uploads of bigger ones are refused before they start instead of ending Scan failed.
+ */
+export function maxScannableBytes(extension: string): number {
+  if (SEGMENTABLE.has(extension)) return Number.POSITIVE_INFINITY;
+  return (env.UPLOAD_NON_VIDEO_MAX_MB ?? env.CLAMAV_STREAM_MAX_MB) * MiB;
+}
+
 async function scanRange(target: ScanTarget, start?: number, end?: number): Promise<ClamdVerdict> {
   const input = await getObjectStream(target.key, {
     bucket: target.bucket ?? 'main',

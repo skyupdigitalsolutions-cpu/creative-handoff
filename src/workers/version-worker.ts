@@ -6,23 +6,22 @@ import { cfg } from '../config/cfg.service.js';
 import { logger } from '../lib/logger.js';
 import { BULL_PREFIX, bullConnection } from '../queues/connection.js';
 import type { QueueName } from '../queues/names.js';
-import type { VersionJobData } from '../queues/version-jobs.js';
 
 /**
- * Shared set-up for the scan and preview workers (P-22):
+ * Shared set-up for the scan and preview workers (P-22) and the transfer scan (P-48):
  *  - retries after CFG-33 delays (1, 5 and 15 minutes);
  *  - the job knows when it is on its last attempt, so it can record the final state itself;
  *  - a time limit per attempt, so a stuck job is retried instead of hanging forever;
  *  - if the last attempt still ends with an error, `finalize` records the final state.
  */
 
-interface VersionWorkerOptions<R> {
+interface VersionWorkerOptions<D, R> {
   queue: QueueName;
   label: string;
   concurrency: number;
   timeLimitMs: () => number;
-  run: (data: VersionJobData, options: { final: boolean }) => Promise<R>;
-  finalize: (data: VersionJobData, reason: string) => Promise<void>;
+  run: (data: D, options: { final: boolean }) => Promise<R>;
+  finalize: (data: D, reason: string) => Promise<void>;
 }
 
 export class JobTimeLimitError extends Error {
@@ -42,10 +41,10 @@ function withTimeLimit<T>(work: Promise<T>, ms: number): Promise<T> {
 
 const isLastAttempt = (job: Job) => job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
 
-export function createVersionWorker<R>(options: VersionWorkerOptions<R>): Worker {
+export function createVersionWorker<D, R>(options: VersionWorkerOptions<D, R>): Worker {
   const worker = new Worker(
     options.queue,
-    async (job: Job<VersionJobData>) => {
+    async (job: Job<D>) => {
       const final = isLastAttempt(job);
       const result = await withTimeLimit(options.run(job.data, { final }), options.timeLimitMs());
       logger.info({ jobId: job.id, attempt: job.attemptsMade + 1, result }, `${options.label} finished`);

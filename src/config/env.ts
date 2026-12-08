@@ -69,6 +69,9 @@ const EnvSchema = z.object({
   CLAMAV_PORT: z.coerce.number().int().default(3310),
   // Must equal StreamMaxLength in infra/clamav/clamd.conf. ClamAV can't scan more than 2 GB at once.
   CLAMAV_STREAM_MAX_MB: z.coerce.number().int().min(1).max(2000).default(2000),
+  // Largest non-video file accepted at upload start (MB). Videos are scanned in parts, so only
+  // they may be larger. Defaults to CLAMAV_STREAM_MAX_MB; leave it unset outside tests.
+  UPLOAD_NON_VIDEO_MAX_MB: z.coerce.number().int().min(1).max(2000).optional(),
 
   // ---------- Media tools (previews) ----------
   // Leave as-is when ffmpeg/ffprobe are on PATH; otherwise give the full path to each .exe.
@@ -85,8 +88,14 @@ const EnvSchema = z.object({
   EMAIL_PASSWORD: optionalString,
   EMAIL_FROM: optionalString,
 
-  // ---------- Bot check (later: Week 2) ----------
+  // ---------- Bot check for Public Quick Transfer (P-48) ----------
+  // turnstile = verify with Cloudflare Turnstile (required in production) · skip = accept every
+  // request (local development without a Turnstile site; per-IP limits still apply).
+  // Not set: turnstile in production, skip otherwise.
+  HUMAN_CHECK: z.enum(['turnstile', 'skip']).optional(),
   TURNSTILE_SECRET_KEY: optionalString,
+  // Only tests point this somewhere else.
+  TURNSTILE_VERIFY_URL: z.url().default('https://challenges.cloudflare.com/turnstile/v0/siteverify'),
 
   // ---------- Payments (later: Week 4) ----------
   RAZORPAY_KEY_ID: optionalString,
@@ -122,6 +131,19 @@ function loadEnv(): Env {
     );
     process.exit(1);
   }
+  if (data.NODE_ENV === 'production' && data.HUMAN_CHECK === 'skip') {
+    process.stderr.write(
+      '\nInvalid environment configuration:\n  - HUMAN_CHECK must be turnstile in production\n\n',
+    );
+    process.exit(1);
+  }
+  const humanCheck = data.HUMAN_CHECK ?? (data.NODE_ENV === 'production' ? 'turnstile' : 'skip');
+  if (humanCheck === 'turnstile' && !data.TURNSTILE_SECRET_KEY && data.NODE_ENV !== 'test') {
+    process.stderr.write(
+      '\nInvalid environment configuration:\n  - TURNSTILE_SECRET_KEY is required when HUMAN_CHECK=turnstile (use HUMAN_CHECK=skip locally)\n\n',
+    );
+    process.exit(1);
+  }
   if (data.EMAIL_TRANSPORT === 'smtp' && (!data.EMAIL_HOST || !data.EMAIL_FROM)) {
     process.stderr.write(
       '\nInvalid environment configuration:\n  - EMAIL_HOST and EMAIL_FROM are required when EMAIL_TRANSPORT=smtp\n\n',
@@ -134,6 +156,9 @@ function loadEnv(): Env {
 export const env: Env = loadEnv();
 
 export const isProduction = env.NODE_ENV === 'production';
+
+/** Bot check in use for public forms (P-48): Turnstile in production unless set otherwise. */
+export const humanCheckMode: 'turnstile' | 'skip' = env.HUMAN_CHECK ?? (isProduction ? 'turnstile' : 'skip');
 export const isTest = env.NODE_ENV === 'test';
 export const isDevelopment = env.NODE_ENV === 'development';
 

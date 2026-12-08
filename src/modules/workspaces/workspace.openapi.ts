@@ -30,6 +30,7 @@ const WorkspaceSettingsSchema = registry.register(
     name: z.string(),
     brandColour: z.string().nullable().openapi({ example: '#1A73E8' }),
     logoKey: z.string().nullable(),
+    logoUrl: z.string().nullable().openapi({ description: 'Short-lived address of the logo (CFG-31).' }),
     planCode: z.enum(PLAN_CODES),
     rev: z.number().int(),
     brandingActive: z
@@ -90,5 +91,43 @@ registry.registerPath({
     403: errorResponses[403],
     404: errorResponses[404],
     409: { ...errorResponses[409], description: 'GEN-05 changed by someone else; FD-28 name used' },
+  },
+});
+
+registry.registerPath({
+  method: 'put',
+  path: '/w/{slug}/settings/logo',
+  tags: ['Workspaces'],
+  summary:
+    'Upload the workspace logo (P-08 step 3). Body: the image bytes. PNG, JPG or WebP, at most CFG-16, at least 64 × 64 (FF-12). Saves at once and returns the new rev.',
+  security,
+  request: {
+    params: slugParams,
+    body: {
+      content: {
+        'image/png': { schema: z.string().openapi({ format: 'binary' }) },
+        'image/jpeg': { schema: z.string().openapi({ format: 'binary' }) },
+        'image/webp': { schema: z.string().openapi({ format: 'binary' }) },
+      },
+    },
+  },
+  responses: {
+    200: { description: 'Saved (GEN-11)', ...json(WorkspaceSettingsSchema.extend(Notice.shape)) },
+    400: { ...errorResponses[400], description: 'FD-21 on field "logo"' },
+    403: errorResponses[403],
+    413: { description: 'Body larger than 10 MB' },
+  },
+});
+
+registry.registerPath({
+  method: 'delete',
+  path: '/w/{slug}/settings/logo',
+  tags: ['Workspaces'],
+  summary: 'Remove the workspace logo (P-08 step 3).',
+  security,
+  request: { params: slugParams },
+  responses: {
+    200: { description: 'Removed (GEN-11)', ...json(WorkspaceSettingsSchema.extend(Notice.shape)) },
+    403: errorResponses[403],
   },
 });

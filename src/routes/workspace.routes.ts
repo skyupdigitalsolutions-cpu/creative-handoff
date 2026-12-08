@@ -7,7 +7,8 @@ import { idempotency } from '../middleware/idempotency.js';
 import { apiRateLimit } from '../middleware/rate-limit.js';
 import { resolveTenant } from '../middleware/resolve-tenant.js';
 import { enforceWorkspaceState } from '../middleware/workspace-state.js';
-import { createAssetRoutes } from '../modules/assets/index.js';
+import { createAssetRoutes, createProjectAssetRoutes } from '../modules/assets/index.js';
+import { createReviewLinkRoutes } from '../modules/review-links/index.js';
 import {
   createInvitationsRoutes,
   createMembershipActionRoutes,
@@ -42,11 +43,13 @@ export function createTenantRouter(): Router {
   router.use('/', createMembershipActionRoutes());
   router.use('/members', createMembersRoutes());
   router.use('/invitations', createInvitationsRoutes());
+  // Before /projects so the library routes are reached first.
+  router.use('/projects/:projectId/assets', createProjectAssetRoutes());
+  router.use('/projects/:projectId/review-links', createReviewLinkRoutes());
   router.use('/projects', createProjectRoutes());
   router.use('/tags', createTagRoutes());
   router.use('/trash', createTrashRoutes());
   router.use('/uploads', createUploadRoutes());
   router.use('/assets', createAssetRoutes());
-  // Week 2 Days 6–7: router.use('/review-links', …)
   return router;
 }
