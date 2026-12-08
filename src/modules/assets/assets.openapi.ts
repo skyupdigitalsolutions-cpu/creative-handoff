@@ -3,11 +3,14 @@
 import { errorResponses, registry, z } from '../../openapi/registry.js';
 import { FILE_KINDS, PROCESSING_STATES, REVIEW_STATES } from '../../shared/enums/index.js';
 import {
+  BulkEditBody,
   ListAssetsQuery,
   MoveAssetsBody,
   RenameAssetBody,
   TagAssetsBody,
+  UpdateDetailsBody,
 } from '../../shared/schemas/assets.js';
+import { SaveUtmBody, UtmValuesBody } from '../../shared/schemas/utm.js';
 import { bearerAuth } from '../workspaces/workspace-context.openapi.js';
 
 const security = [{ [bearerAuth.name]: [] }];
@@ -319,5 +322,215 @@ registry.registerPath({
     403: errorResponses[403],
     404: errorResponses[404],
     409: { ...errorResponses[409], description: 'AL-09 restore the project first; PR-02 project archived' },
+  },
+});
+
+// ---------- P-25 details, P-30 UTM builder, P-26 bulk edit ----------
+
+const UtmValuesSchema = z.object({
+  utm_source: z.string(),
+  utm_medium: z.string(),
+  utm_campaign: z.string(),
+  utm_content: z.string(),
+  utm_term: z.string(),
+});
+const FieldNotice = NoticeWithParams.extend({ field: z.string() });
+
+const DetailsPage = z.object({
+  asset: z.object({
+    id: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    reviewState: z.enum(REVIEW_STATES).nullable(),
+    readOnly: z.boolean(),
+    rev: z.number().int(),
+  }),
+  details: z.object({
+    headline: z.string(),
+    primaryText: z.string(),
+    description: z.string(),
+    cta: z.string().nullable(),
+    ctaOther: z.string().nullable(),
+    landingUrl: z.string(),
+    language: z.string().nullable(),
+    platforms: z.array(z.string()),
+    format: z.string().nullable(),
+    internalNotes: z.string(),
+    customFields: z.array(z.object({ name: z.string(), value: z.string() })),
+  }),
+  tags: z.array(z.string()),
+  utm: UtmValuesSchema.extend({
+    finalUrl: z.string(),
+    templateId: z.string().nullable(),
+    savedAt: z.string().nullable(),
+    savedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+  }).nullable(),
+  media: z
+    .object({
+      width: z.number().nullable(),
+      height: z.number().nullable(),
+      durationSec: z.number().nullable(),
+      pages: z.number().nullable(),
+      source: z.enum(['file', 'manual']),
+    })
+    .nullable(),
+  mediaEditable: z
+    .boolean()
+    .openapi({ description: 'True for files with no preview: dimensions can be typed (FF-23).' }),
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/w/{slug}/assets/{assetId}/details',
+  tags: ['Assets'],
+  summary: 'Details tab (P-25).',
+  security,
+  request: { params: assetParams },
+  responses: { 200: { description: 'Details', ...json(DetailsPage) }, 404: errorResponses[404] },
+});
+
+registry.registerPath({
+  method: 'put',
+  path: '/w/{slug}/assets/{assetId}/details',
+  tags: ['Assets'],
+  summary:
+    'Save details (P-25). Send only the fields that changed, with rev. On an Approved version, changing headline, text, description, CTA or landing URL needs confirmResetApproval (AD-01).',
+  security,
+  request: { params: assetParams, body: json(UpdateDetailsBody) },
+  responses: {
+    200: {
+      description: 'GEN-11 (+ AD-05 when the final URL was rebuilt); FD-10 as a warning',
+      ...json(DetailsPage.extend({ notices: z.array(NoticeWithParams), warnings: z.array(FieldNotice) })),
+    },
+    400: { ...errorResponses[400], description: 'Field errors: FD-06/07/08/09/23/24/25/29/30, AD-03' },
+    404: errorResponses[404],
+    409: {
+      ...errorResponses[409],
+      description: 'AD-01 confirm first; GEN-05 changed meanwhile; PR-02 archived',
+    },
+  },
+});
+
+const UtmPreview = z.object({
+  values: UtmValuesSchema,
+  finalUrl: z.string().nullable(),
+  errors: z.array(FieldNotice),
+  adjustments: z.array(FieldNotice).openapi({ description: 'UT-11 per normalised value' }),
+  warnings: z.array(FieldNotice).openapi({ description: 'UT-06 (Warn mode)' }),
+  replacePrompt: NoticeWithParams.nullable().openapi({ description: 'UT-09' }),
+  duplicatePrompt: NoticeWithParams.nullable().openapi({ description: 'UT-10' }),
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/w/{slug}/assets/{assetId}/utm',
+  tags: ['Assets'],
+  summary:
+    'UTM tab (P-30): saved values, or the default template (or ?templateId=) filled in for this asset.',
+  security,
+  request: { params: assetParams, query: z.object({ templateId: z.string().optional() }) },
+  responses: {
+    200: {
+      description: 'Builder',
+      ...json(
+        z.object({
+          rules: z.object({
+            separator: z.enum(['_', '-']),
+            lowerCase: z.boolean(),
+            required: z.array(z.string()),
+            listMode: z.enum(['off', 'warn', 'block']),
+            duplicateWarning: z.boolean(),
+            sources: z.array(z.string()),
+            mediums: z.array(z.string()),
+            templates: z.array(z.object({ id: z.string(), name: z.string(), isDefault: z.boolean() })),
+          }),
+          landingUrl: z.string(),
+          notice: NoticeWithParams.nullable().openapi({
+            description: 'UT-05 when the landing URL is missing or invalid',
+          }),
+          saved: UtmValuesSchema.extend({ finalUrl: z.string() }).nullable(),
+          values: UtmValuesSchema,
+          templateId: z.string().nullable(),
+          finalUrl: z.string().nullable(),
+          existingInLandingUrl: z.array(z.string()),
+          rev: z.number().int(),
+        }),
+      ),
+    },
+    404: errorResponses[404],
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/w/{slug}/assets/{assetId}/utm/preview',
+  tags: ['Assets'],
+  summary: 'Live check while typing (normalised values, final URL, messages). Saves nothing.',
+  security,
+  request: { params: assetParams, body: json(UtmValuesBody) },
+  responses: { 200: { description: 'Check', ...json(UtmPreview) }, 404: errorResponses[404] },
+});
+
+registry.registerPath({
+  method: 'put',
+  path: '/w/{slug}/assets/{assetId}/utm',
+  tags: ['Assets'],
+  summary:
+    'Save the UTM link (P-30). Block-mode values and missing required parameters are refused by every route (BR-30.5).',
+  security,
+  request: { params: assetParams, body: json(SaveUtmBody) },
+  responses: {
+    200: {
+      description: 'GEN-11',
+      ...json(
+        z
+          .object({ utm: z.unknown(), rev: z.number().int(), notices: z.array(NoticeWithParams) })
+          .extend(UtmPreview.pick({ adjustments: true, warnings: true }).shape),
+      ),
+    },
+    400: { ...errorResponses[400], description: 'UT-05, FD-31, UT-07, UT-08, UT-12' },
+    404: errorResponses[404],
+    409: {
+      ...errorResponses[409],
+      description: 'UT-09 replace existing tags? UT-10 duplicate? GEN-05 changed meanwhile',
+    },
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/w/{slug}/projects/{projectId}/assets/bulk',
+  tags: ['Assets'],
+  summary: 'Bulk edit grid rows (P-26 step 2). ?ids=a,b,c (at most CFG-38).',
+  security,
+  request: { params: projectParams, query: z.object({ ids: z.string() }) },
+  responses: {
+    200: { description: 'Rows', ...json(z.object({ rows: z.array(z.unknown()) })) },
+    404: errorResponses[404],
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/w/{slug}/projects/{projectId}/assets/bulk-edit',
+  tags: ['Assets'],
+  summary:
+    'Save bulk edits (P-26). All cells are checked first: any error saves nothing (BE-02, cells in `fields` as "<assetId>.<column>"). Warnings need confirmWarnings (BE-06); approved assets need confirmResetApproval (BE-05). Rows changed meanwhile are skipped (BE-04).',
+  security,
+  request: { params: projectParams, body: json(BulkEditBody) },
+  responses: {
+    200: {
+      description: 'BE-03 or BE-04',
+      ...json(
+        z
+          .object({
+            saved: z.array(z.object({ assetId: z.string(), rev: z.number().int() })),
+            skipped: z.array(z.object({ assetId: z.string(), name: z.string() })),
+          })
+          .extend(NoticeWithParams.shape),
+      ),
+    },
+    404: errorResponses[404],
+    409: { ...errorResponses[409], description: 'BE-05 / BE-06 confirm first' },
   },
 });

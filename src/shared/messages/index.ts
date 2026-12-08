@@ -1,7 +1,9 @@
 // File: src/shared/messages/index.ts
 
+import { AD_MESSAGES } from './ad.js';
 import { AL_MESSAGES } from './al.js';
 import { AU_MESSAGES } from './au.js';
+import { BE_MESSAGES } from './be.js';
 import { BL_MESSAGES } from './bl.js';
 import { FD_MESSAGES } from './fd.js';
 import { GEN_MESSAGES } from './gen.js';
@@ -10,6 +12,7 @@ import { PC_MESSAGES } from './pc.js';
 import { RL_MESSAGES } from './rl.js';
 import { RV_MESSAGES } from './rv.js';
 import { TR_MESSAGES } from './tr.js';
+import { UT_MESSAGES } from './ut.js';
 import { PR_MESSAGES } from './pr.js';
 import { UP_MESSAGES } from './up.js';
 import { WS_MESSAGES } from './ws.js';
@@ -31,6 +34,9 @@ export const MESSAGES = {
   ...TR_MESSAGES,
   ...RL_MESSAGES,
   ...RV_MESSAGES,
+  ...AD_MESSAGES,
+  ...BE_MESSAGES,
+  ...UT_MESSAGES,
   ...BL_MESSAGES,
 } as const;
 

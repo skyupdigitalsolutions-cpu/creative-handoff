@@ -135,8 +135,25 @@ export interface ReviewVersion {
   createdAt: Date;
 }
 
+/**
+ * Campaign details a reviewer may see when the link shows details (P-25 "Shown to reviewers"
+ * column). Never internal notes, custom fields or tags (BR-33.4). Plain text (BR-25.1).
+ */
+export interface ReviewerDetails {
+  headline: string;
+  primaryText: string;
+  description: string;
+  cta: string | null;
+  landingUrl: string;
+  finalUrl: string;
+  language: string | null;
+  platforms: string[];
+  format: string | null;
+}
+
 export interface ReviewAssetDetail {
   asset: { id: string; name: string; fileKind: FileKind; reviewState: ReviewState };
+  details: ReviewerDetails;
   current: { id: string; number: number };
   version: ReviewVersion;
   /** Available versions, newest first (only when older versions may be shown, CFG-52). */
@@ -185,7 +202,19 @@ export async function getReviewAsset(input: {
     sign(v.previewKeys?.poster),
     kind === 'video' ? presignGetObject(v.storageKey, ttl()) : Promise.resolve(null),
   ]);
+  const d = asset.details;
   return {
+    details: {
+      headline: d?.headline ?? '',
+      primaryText: d?.primaryText ?? '',
+      description: d?.description ?? '',
+      cta: d?.cta === 'Other' ? (d.ctaOther ?? 'Other') : (d?.cta ?? null),
+      landingUrl: d?.landingUrl ?? '',
+      finalUrl: asset.utm?.finalUrl ?? '',
+      language: d?.language ?? null,
+      platforms: d?.platforms ?? [],
+      format: d?.format ?? null,
+    },
     asset: {
       id: asset._id,
       name: asset.name,

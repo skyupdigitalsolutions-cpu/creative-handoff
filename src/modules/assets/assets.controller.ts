@@ -7,16 +7,28 @@ import { validated } from '../../middleware/validate.js';
 import { formatMessage, type MessageId, type MessageParams } from '../../shared/messages/index.js';
 import {
   AssetParams,
+  BulkEditBody,
+  BulkRowsQuery,
   ListAssetsQuery,
   MoveAssetsBody,
   ProjectAssetsParams,
   RenameAssetBody,
   TagAssetsBody,
+  UpdateDetailsBody,
   VersionParams,
 } from '../../shared/schemas/assets.js';
+import { SaveUtmBody, UtmBuilderQuery, UtmValuesBody } from '../../shared/schemas/utm.js';
 import { actorFromRequest } from '../audit/audit.service.js';
 
+import {
+  getAssetDetails,
+  getUtmBuilder,
+  previewUtm,
+  saveUtm,
+  updateAssetDetails,
+} from './asset-details.service.js';
 import { restoreAsset, trashAsset, trashConfirmation } from './asset-trash.service.js';
+import { bulkEdit, getBulkRows } from './bulk-edit.service.js';
 import {
   createDownloadUrl,
   getAssetDetail,
@@ -169,3 +181,98 @@ export const retryPreviewHandler = validated({ params: VersionParams }, async ({
   const c = ctx(req);
   sendRetryResult(res, await retryPreview({ ...c, ...params }));
 });
+
+// ---------- P-25 details ----------
+
+/** GET /w/:slug/assets/:assetId/details — Details tab. */
+export const getDetailsHandler = validated({ params: AssetParams }, async ({ params }, req, res) => {
+  res.json(await getAssetDetails(ctx(req).workspaceId, params.assetId));
+});
+
+/** PUT /w/:slug/assets/:assetId/details — GEN-11 (+ AD-05); AD-01 asks first on an Approved version. */
+export const updateDetailsHandler = validated(
+  { params: AssetParams, body: UpdateDetailsBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    const result = await updateAssetDetails({
+      ...body,
+      workspaceId: c.workspaceId,
+      assetId: params.assetId,
+      userId: c.userId,
+      actor: c.actor,
+    });
+    res.json({
+      ...result.page,
+      notices: result.notices,
+      warnings: result.warnings.map((w) => ({ field: w.field, ...notice(w.messageId, w.params ?? {}) })),
+    });
+  },
+);
+
+// ---------- P-30 UTM builder ----------
+
+/** GET /w/:slug/assets/:assetId/utm?templateId= — saved values, or a template filled in. */
+export const getUtmHandler = validated(
+  { params: AssetParams, query: UtmBuilderQuery },
+  async ({ params, query }, req, res) => {
+    res.json(await getUtmBuilder(ctx(req).workspaceId, params.assetId, query.templateId ?? null));
+  },
+);
+
+/** POST /w/:slug/assets/:assetId/utm/preview — live check; saves nothing. */
+export const previewUtmHandler = validated(
+  { params: AssetParams, body: UtmValuesBody },
+  async ({ params, body }, req, res) => {
+    res.json(
+      await previewUtm({
+        workspaceId: ctx(req).workspaceId,
+        assetId: params.assetId,
+        values: body.values,
+        replaceExisting: body.replaceExisting,
+      }),
+    );
+  },
+);
+
+/** PUT /w/:slug/assets/:assetId/utm — GEN-11; UT-09 / UT-10 ask first (409). */
+export const saveUtmHandler = validated(
+  { params: AssetParams, body: SaveUtmBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    res.json(
+      await saveUtm({
+        ...body,
+        workspaceId: c.workspaceId,
+        assetId: params.assetId,
+        userId: c.userId,
+        actor: c.actor,
+      }),
+    );
+  },
+);
+
+// ---------- P-26 bulk edit ----------
+
+/** GET /w/:slug/projects/:projectId/assets/bulk?ids= — grid rows. */
+export const bulkRowsHandler = validated(
+  { params: ProjectAssetsParams, query: BulkRowsQuery },
+  async ({ params, query }, req, res) => {
+    res.json({ rows: await getBulkRows(ctx(req).workspaceId, params.projectId, query.ids) });
+  },
+);
+
+/** POST /w/:slug/projects/:projectId/assets/bulk-edit — BE-03 / BE-04; BE-02, BE-05, BE-06 otherwise. */
+export const bulkEditHandler = validated(
+  { params: ProjectAssetsParams, body: BulkEditBody },
+  async ({ params, body }, req, res) => {
+    const c = ctx(req);
+    const result = await bulkEdit({
+      ...body,
+      workspaceId: c.workspaceId,
+      projectId: params.projectId,
+      userId: c.userId,
+      actor: c.actor,
+    });
+    res.json({ saved: result.saved, skipped: result.skipped, ...result.notice });
+  },
+);

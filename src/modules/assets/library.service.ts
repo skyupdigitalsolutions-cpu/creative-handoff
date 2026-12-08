@@ -184,14 +184,15 @@ export async function listAssets(input: ListAssetsInput): Promise<AssetPage> {
         fields: [{ field: 'q', messageId: 'FD-32', params: { n: minChars } }],
       });
     }
-    // Asset name, original file names and tag names (P-24 step 3). Headline and utm_campaign
-    // join the search when asset details arrive (Week 3).
+    // Asset name, original file names, tag names, headline and utm_campaign (P-24 step 3).
     const pattern = containsRegex(input.q);
     const tagIds = await findTagIdsMatching(input.workspaceId, pattern);
     and.push({
       $or: [
         { name: pattern },
         { fileNames: pattern },
+        { 'details.headline': pattern },
+        { 'utm.utm_campaign': pattern },
         ...(tagIds.length ? [{ tagIds: { $in: tagIds } }] : []),
       ],
     });

@@ -9,6 +9,7 @@ import { resolveTenant } from '../middleware/resolve-tenant.js';
 import { enforceWorkspaceState } from '../middleware/workspace-state.js';
 import { createAssetRoutes, createProjectAssetRoutes } from '../modules/assets/index.js';
 import { createReviewLinkRoutes } from '../modules/review-links/index.js';
+import { createUtmRulesRoutes } from '../modules/utm/index.js';
 import {
   createInvitationsRoutes,
   createMembershipActionRoutes,
@@ -51,5 +52,6 @@ export function createTenantRouter(): Router {
   router.use('/trash', createTrashRoutes());
   router.use('/uploads', createUploadRoutes());
   router.use('/assets', createAssetRoutes());
+  router.use('/utm-rules', createUtmRulesRoutes());
   return router;
 }

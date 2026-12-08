@@ -57,3 +57,79 @@ export const TagAssetsBody = z
     remove: z.array(tagNameField).max(50).default([]),
   })
   .refine((b) => b.add.length + b.remove.length > 0, { error: 'GEN-09', path: ['add'] });
+
+// ---------- P-25 details, P-26 bulk edit ----------
+// Exact rules and messages are applied in the service (shared by both), so these only check
+// the shape and keep sizes sane.
+
+const text = (max: number) => z.string().max(max);
+const nullableText = (max: number) => z.string().max(max).nullable();
+
+const detailFields = {
+  name: text(1000).optional(),
+  headline: text(5000).optional(),
+  primaryText: text(20_000).optional(),
+  description: text(5000).optional(),
+  cta: nullableText(100).optional(),
+  ctaOther: nullableText(1000).optional(),
+  landingUrl: text(5000).optional(),
+  language: nullableText(100).optional(),
+  platforms: z.array(text(100)).max(50).optional(),
+  format: nullableText(100).optional(),
+};
+
+export const UpdateDetailsBody = z.object({
+  rev: revField,
+  ...detailFields,
+  tags: z.array(text(200)).max(200).optional(),
+  internalNotes: text(20_000).optional(),
+  customFields: z
+    .array(z.object({ name: text(500), value: text(5000).default('') }))
+    .max(200)
+    .optional(),
+  manualMedia: z
+    .object({
+      width: z.number().nullable().optional(),
+      height: z.number().nullable().optional(),
+      durationSec: z.number().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  /** Set by the AD-01 dialog (BR-25.4). */
+  confirmResetApproval: z.boolean().default(false),
+});
+
+export const BulkRowsQuery = z.object({
+  ids: z.preprocess(
+    (v) => (typeof v === 'string' ? v.split(',').filter(Boolean) : v),
+    z.array(recordIdField).min(1).max(1000),
+  ),
+});
+
+const utmCell = text(1000).optional();
+
+/** BR-26.2: only these columns are read; anything else in `changes` is dropped. */
+export const BulkEditBody = z.object({
+  rows: z
+    .array(
+      z.object({
+        assetId: recordIdField,
+        rev: revField,
+        changes: z.object({
+          ...detailFields,
+          tags: z.union([z.array(text(200)).max(200), text(5000)]).optional(),
+          utm_source: utmCell,
+          utm_medium: utmCell,
+          utm_campaign: utmCell,
+          utm_content: utmCell,
+          utm_term: utmCell,
+        }),
+      }),
+    )
+    .min(1)
+    .max(1000),
+  /** BE-06: the user chose Save anyway. */
+  confirmWarnings: z.boolean().default(false),
+  /** BE-05: the user chose Save and send back to review. */
+  confirmResetApproval: z.boolean().default(false),
+});

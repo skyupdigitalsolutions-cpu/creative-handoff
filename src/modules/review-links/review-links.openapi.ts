@@ -304,7 +304,22 @@ registry.registerPath({
           ),
           canDownload: z.boolean(),
           showDetails: z.boolean(),
-          details: z.null(),
+          details: z
+            .object({
+              headline: z.string(),
+              primaryText: z.string(),
+              description: z.string(),
+              cta: z.string().nullable(),
+              landingUrl: z.string(),
+              finalUrl: z.string(),
+              language: z.string().nullable(),
+              platforms: z.array(z.string()),
+              format: z.string().nullable(),
+            })
+            .nullable()
+            .openapi({
+              description: 'Campaign details, when the link shows them. Show as plain text (BR-25.1).',
+            }),
           notices: z.array(Notice),
         }),
       ),

@@ -126,3 +126,58 @@ export type ReviewLinkState = (typeof REVIEW_LINK_STATES)[number];
 
 export const REVIEW_LINK_TARGETS = ['assets', 'project'] as const;
 export type ReviewLinkTarget = (typeof REVIEW_LINK_TARGETS)[number];
+
+// ---------- Asset details pick-lists (P-25) ----------
+export const CTA_OPTIONS = [
+  'Learn more',
+  'Shop now',
+  'Sign up',
+  'Book now',
+  'Contact us',
+  'Download',
+  'Get offer',
+  'Subscribe',
+  'Apply now',
+  'Watch more',
+  'Other',
+] as const;
+export type CtaOption = (typeof CTA_OPTIONS)[number];
+
+export const AD_LANGUAGES = [
+  'English',
+  'Hindi',
+  'Kannada',
+  'Tamil',
+  'Telugu',
+  'Malayalam',
+  'Marathi',
+  'Bengali',
+  'Gujarati',
+  'Punjabi',
+  'Odia',
+  'Urdu',
+  'Other',
+] as const;
+export type AdLanguage = (typeof AD_LANGUAGES)[number];
+
+export const AD_PLATFORMS = [
+  'Facebook',
+  'Instagram',
+  'Google Ads',
+  'YouTube',
+  'LinkedIn',
+  'X',
+  'Other',
+] as const;
+export type AdPlatform = (typeof AD_PLATFORMS)[number];
+
+export const AD_FORMATS = [
+  'Feed image',
+  'Feed video',
+  'Story',
+  'Reel',
+  'Carousel card',
+  'Banner',
+  'Other',
+] as const;
+export type AdFormat = (typeof AD_FORMATS)[number];

@@ -353,11 +353,11 @@ async function recordView(
   });
 }
 
-export interface GuestAssetView extends ReviewAssetDetail {
+export interface GuestAssetView extends Omit<ReviewAssetDetail, 'details'> {
   canDownload: boolean;
   showDetails: boolean;
-  /** Campaign details (headline, text, CTA, URLs) arrive with asset details in Week 3. */
-  details: null;
+  /** Campaign details, only when the link shows them (P-31 "Show campaign details"). */
+  details: ReviewAssetDetail['details'] | null;
   notices: ReturnType<typeof notice>[];
 }
 
@@ -391,7 +391,7 @@ export async function getGuestAsset(
     ...detail,
     canDownload: downloadsLeft(ctx.link),
     showDetails: ctx.link.showDetails,
-    details: null,
+    details: ctx.link.showDetails ? detail.details : null,
     notices,
   };
 }
