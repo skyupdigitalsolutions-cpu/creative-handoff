@@ -313,8 +313,11 @@ export async function createReviewLink(input: CreateLinkInput): Promise<CreatedL
         entityId: row._id,
         metadata: {
           projectId: input.projectId,
+          name: input.name ?? '',
           targetType: input.targetType,
           assets: assetIds.length,
+          // Asset history (P-42): which assets were added. A Whole-project link covers them all.
+          assetIds,
           expiresAt,
           password: Boolean(passwordHash),
           allowDownload,
@@ -369,6 +372,17 @@ export interface UpdateLinkInput extends ManageInput {
   useBranding?: boolean | undefined;
   addAssetIds?: string[] | undefined;
   removeAssetIds?: string[] | undefined;
+}
+
+/** Assets added to and removed from a Selected-assets link, for the asset history (P-42). */
+function assetMoves(change: { from: unknown; to: unknown } | undefined) {
+  if (!change) return {};
+  const from = new Set(change.from as string[]);
+  const to = new Set(change.to as string[]);
+  return {
+    addedAssetIds: [...to].filter((id) => !from.has(id)),
+    removedAssetIds: [...from].filter((id) => !to.has(id)),
+  };
 }
 
 export async function updateReviewLink(
@@ -490,7 +504,7 @@ export async function updateReviewLink(
         workspaceId: input.workspaceId,
         entityType: 'review_link',
         entityId: link._id,
-        metadata: { changes },
+        metadata: { projectId: input.projectId, changes, ...assetMoves(changes.assetIds) },
       },
       session,
     );
@@ -523,7 +537,12 @@ export async function revokeReviewLink(input: ManageInput): Promise<ReviewLinkVi
         workspaceId: input.workspaceId,
         entityType: 'review_link',
         entityId: link._id,
-        metadata: { projectId: input.projectId, name: link.name ?? '' },
+        metadata: {
+          projectId: input.projectId,
+          name: link.name ?? '',
+          targetType: link.targetType,
+          assetIds: link.targetType === 'assets' ? (link.assetIds ?? []) : [],
+        },
       },
       session,
     );

@@ -15,6 +15,7 @@ import {
   requireReadableProject,
   requireWritableProject,
 } from '../projects/project.service.js';
+import { deleteCommentsOfAsset } from '../comments/comment.service.js';
 import { displayName, findUsersByIds } from '../users/user.service.js';
 import { adjustStorageUsed } from '../workspaces/workspace.service.js';
 
@@ -201,7 +202,8 @@ async function purgeAsset(
     if (removed.deletedCount !== 1) return false;
     await AssetVersion.deleteMany({ workspaceId: asset.workspaceId, assetId: asset._id }, { session });
     if (freed > 0) await adjustStorageUsed(asset.workspaceId, -freed, session);
-    // Week 3: comments, decisions and review-link entries of the asset go here too.
+    await deleteCommentsOfAsset(asset.workspaceId, asset._id, session);
+    // Decisions (Week 3 Day 4) are removed here too once they exist.
     await recordAudit(
       systemActor(),
       {

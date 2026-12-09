@@ -72,8 +72,13 @@ export const completeUploadHandler = validated({ params: UploadParams }, async (
     role: c.role,
     actor: actorFromRequest(req),
   });
+  const toast = { n: result.version.number, asset: result.asset.name };
   res.json({
     ...result,
+    // P-41 step 5: the VR-04 toast for a new version.
+    notice: result.isNewVersion
+      ? { messageId: 'VR-04', message: formatMessage('VR-04', toast), params: toast }
+      : null,
     storageNotice: result.storageNotice
       ? {
           messageId: 'UP-14',

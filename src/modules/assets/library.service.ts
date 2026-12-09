@@ -8,6 +8,7 @@ import { AppError } from '../../errors/app-error.js';
 import { notFound, revisionConflict } from '../../errors/http-errors.js';
 import { presignGetObject } from '../../lib/storage/index.js';
 import type { FileKind, ProcessingState, ReviewState } from '../../shared/enums/index.js';
+import { formatMessage, type MessageId, type MessageParams } from '../../shared/messages/index.js';
 import { formatIstDateTime } from '../../utils/dates.js';
 import { containsRegex, decodeCursor, encodeCursor, pageSize, type Page } from '../../utils/pagination.js';
 import { recordAudit, type AuditActor } from '../audit/audit.service.js';
@@ -237,9 +238,18 @@ export interface VersionSummary {
   fileType: string;
   sizeBytes: number;
   processingState: ProcessingState;
+  reviewState: ReviewState;
   isCurrent: boolean;
+  /** Superseded badge (§4.7): a higher version is current. */
+  isSuperseded: boolean;
   uploadedBy: { id: string; name: string };
   createdAt: Date;
+}
+
+interface Notice {
+  messageId: MessageId;
+  message: string;
+  params: MessageParams;
 }
 
 export interface AssetDetail {
@@ -247,7 +257,23 @@ export interface AssetDetail {
   versions: VersionSummary[];
   /** The version shown first: the current one, or the newest while none is Available yet. */
   shown: VersionView | null;
+  /** VR-07 while the newest version is Blocked or Scan failed and an older one is still current. */
+  versionNotice: Notice | null;
+  /** Upload new version (P-41): refused with VR-01 once the asset has CFG-37 versions. */
+  newVersion: { allowed: boolean; maxVersions: number; notice: Notice | null };
 }
+
+const notice = (messageId: MessageId, params: MessageParams): Notice => ({
+  messageId,
+  message: formatMessage(messageId, params),
+  params,
+});
+
+/** P-41 step 9: why a new version couldn't be used, in the words of §4.6. */
+const UNUSABLE_REASONS: Partial<Record<ProcessingState, string>> = {
+  blocked: 'blocked: file failed the security check',
+  scan_failed: "security check couldn't finish",
+};
 
 /** Active asset whose project isn't in Trash; anything else is 404 (GEN-07). */
 async function loadActiveAsset(workspaceId: string, assetId: string, options: { writable?: boolean } = {}) {
@@ -269,6 +295,11 @@ export async function getAssetDetail(workspaceId: string, assetId: string): Prom
   const users = await findUsersByIds(versions.map((v) => v.uploadedBy));
   const [card] = await toCards([asset]);
   const shownId = asset.currentVersionId ?? asset.latestVersionId;
+  const current = versions.find((v) => v._id === asset.currentVersionId) ?? null;
+  const newest = versions[0];
+  const reason = newest ? UNUSABLE_REASONS[newest.processingState] : undefined;
+  const maxVersions = cfg.get('CFG-37');
+  const allowed = versions.length < maxVersions;
   return {
     asset: { ...card!, readOnly: project.state === 'archived' },
     versions: versions.map((v) => ({
@@ -279,11 +310,22 @@ export async function getAssetDetail(workspaceId: string, assetId: string): Prom
       fileType: v.fileType,
       sizeBytes: v.sizeBytes,
       processingState: v.processingState,
+      reviewState: v.reviewState,
       isCurrent: v._id === asset.currentVersionId,
+      isSuperseded: Boolean(current && v.number < current.number),
       uploadedBy: { id: v.uploadedBy, name: displayName(users.get(v.uploadedBy)) },
       createdAt: v.createdAt,
     })),
     shown: shownId ? await getVersionView(workspaceId, assetId, shownId) : null,
+    versionNotice:
+      newest && reason && current && newest.number > current.number
+        ? notice('VR-07', { n: newest.number, asset: asset.name, reason, m: current.number })
+        : null,
+    newVersion: {
+      allowed,
+      maxVersions,
+      notice: allowed ? null : notice('VR-01', { max: maxVersions }),
+    },
   };
 }
 

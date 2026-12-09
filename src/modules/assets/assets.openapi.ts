@@ -28,7 +28,9 @@ const VersionSchema = registry.register(
     fileType: z.string(),
     sizeBytes: z.number().int(),
     processingState: z.enum(PROCESSING_STATES),
+    reviewState: z.enum(REVIEW_STATES),
     isCurrent: z.boolean(),
+    isSuperseded: z.boolean().openapi({ description: 'A higher version is current (Superseded badge).' }),
     notice: Notice.nullable().openapi({
       description: 'PC-04 preparing preview, PC-01 blocked, PC-02 scan failed, PC-03 no preview.',
     }),
@@ -184,12 +186,23 @@ registry.registerPath({
               fileType: z.string(),
               sizeBytes: z.number().int(),
               processingState: z.enum(PROCESSING_STATES),
+              reviewState: z.enum(REVIEW_STATES),
               isCurrent: z.boolean(),
+              isSuperseded: z.boolean(),
               uploadedBy: z.object({ id: z.string(), name: z.string() }),
               createdAt: z.string(),
             }),
           ),
           shown: VersionSchema.nullable(),
+          versionNotice: NoticeWithParams.nullable().openapi({
+            description:
+              'VR-07 while the newest version is Blocked or Scan failed and an older one is current.',
+          }),
+          newVersion: z.object({
+            allowed: z.boolean(),
+            maxVersions: z.number().int(),
+            notice: NoticeWithParams.nullable().openapi({ description: 'VR-01 at the limit (CFG-37).' }),
+          }),
           trashConfirmation: NoticeWithParams.openapi({ description: 'AL-06 text for the delete dialog.' }),
         }),
       ),

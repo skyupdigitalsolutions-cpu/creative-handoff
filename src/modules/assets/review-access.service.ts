@@ -273,3 +273,41 @@ export async function findReviewFile(
     ? { storageKey: v.storageKey, fileName: v.fileName, sizeBytes: v.sizeBytes, number: v.number }
     : null;
 }
+
+/**
+ * Light check for comments (P-34, BR-34.2): is this version of this asset shown on the link?
+ * `versionId` null = the current version. Older versions only when CFG-52 allows them.
+ */
+export async function findReviewVersion(input: {
+  workspaceId: string;
+  projectId: string;
+  assetId: string;
+  target: 'all' | string[];
+  versionId: string | null;
+  showOlderVersions: boolean;
+}): Promise<{ versionId: string; number: number; isCurrent: boolean } | null> {
+  if (input.target !== 'all' && !input.target.includes(input.assetId)) return null;
+  const asset = await Asset.findOne({
+    workspaceId: input.workspaceId,
+    projectId: input.projectId,
+    _id: input.assetId,
+    state: 'active',
+    currentVersionId: { $ne: null },
+  })
+    .select({ currentVersionId: 1 })
+    .lean();
+  if (!asset?.currentVersionId) return null;
+  const wanted = input.versionId ?? asset.currentVersionId;
+  if (wanted !== asset.currentVersionId && !input.showOlderVersions) return null;
+  const version = await AssetVersion.findOne({
+    workspaceId: input.workspaceId,
+    assetId: asset._id,
+    _id: wanted,
+    processingState: { $in: AVAILABLE },
+  })
+    .select({ number: 1 })
+    .lean();
+  return version
+    ? { versionId: version._id, number: version.number, isCurrent: version._id === asset.currentVersionId }
+    : null;
+}

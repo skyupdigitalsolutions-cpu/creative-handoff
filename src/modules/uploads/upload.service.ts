@@ -17,12 +17,15 @@ import {
   presignUploadPart,
   readHead,
 } from '../../lib/storage/index.js';
-import type { PlanCode, Role } from '../../shared/enums/index.js';
+import { FILE_KIND_LABELS, fileKindOf, type PlanCode, type Role } from '../../shared/enums/index.js';
 import { formatBytes } from '../../utils/bytes.js';
 import { newId, newToken } from '../../utils/id.js';
 import {
   assetNameFromFile,
   createAssetWithFirstVersion,
+  createNextVersion,
+  getAssetBrief,
+  getNewVersionTarget,
   getVersionSummary,
   type CreatedAsset,
 } from '../assets/asset.service.js';
@@ -107,6 +110,9 @@ function fieldError(
   });
 }
 
+const versionLimitError = (max: number) =>
+  new AppError({ status: 409, code: 'VERSION_LIMIT', messageId: 'VR-01', params: { max } });
+
 async function presignParts(key: string, uploadId: string, partNumbers: number[]): Promise<PartUrl[]> {
   const ttl = cfg.get('CFG-31').uploadPartSec;
   return Promise.all(
@@ -148,15 +154,25 @@ async function endSession(
 export async function startUpload(input: {
   workspace: WorkspaceRef;
   userId: string;
-  projectId: string;
+  projectId?: string | undefined;
   folderId?: string | null | undefined;
+  /** P-41: a new version of this asset. */
+  assetId?: string | undefined;
+  confirmKindChange?: boolean | undefined;
+  notifyReviewers?: boolean | undefined;
   fileName: string;
   sizeBytes: number;
   fileLastModified?: number | undefined;
 }): Promise<{ session: UploadSessionView; parts: PartUrl[] }> {
   const { workspace, fileName, sizeBytes } = input;
-  await requireWritableProject(workspace.id, input.projectId);
-  if (input.folderId && !(await folderExistsInProject(workspace.id, input.projectId, input.folderId))) {
+
+  // P-41: a new version goes to the asset's own project; folder and project in the body are ignored.
+  const target = input.assetId ? await getNewVersionTarget(workspace.id, input.assetId) : null;
+  if (input.assetId && !target) throw notFound('ASSET_NOT_FOUND');
+  const projectId = target ? target.asset.projectId : input.projectId!;
+  const folderId = target ? target.asset.folderId : (input.folderId ?? null);
+  await requireWritableProject(workspace.id, projectId);
+  if (!target && folderId && !(await folderExistsInProject(workspace.id, projectId, folderId))) {
     throw notFound('FOLDER_NOT_FOUND');
   }
 
@@ -170,6 +186,22 @@ export async function startUpload(input: {
   const maxFile = Math.min(plan.maxFileBytes, cfg.get('CFG-25'), maxScannableBytes(extension));
   if (sizeBytes > maxFile) {
     throw fieldError('FD-18', { fileName, size: formatBytes(sizeBytes), max: formatBytes(maxFile) });
+  }
+
+  if (target) {
+    // VR-01: checked here and again, atomically, when the upload completes.
+    const maxVersions = cfg.get('CFG-37');
+    if (target.versionCount >= maxVersions) throw versionLimitError(maxVersions);
+    // VR-02: a different kind of file needs the user's confirmation first (P-41 step 2).
+    const newKind = fileKindOf(extension);
+    if (newKind !== target.currentKind && !input.confirmKindChange) {
+      throw new AppError({
+        status: 409,
+        code: 'VERSION_KIND_CHANGE',
+        messageId: 'VR-02',
+        params: { newKind: FILE_KIND_LABELS[newKind], oldKind: FILE_KIND_LABELS[target.currentKind] },
+      });
+    }
   }
 
   // One session per file; CFG-26 files at a time per person.
@@ -202,9 +234,12 @@ export async function startUpload(input: {
     });
   }
 
-  const assetId = newId('ast');
-  // BR-21.4: the key never contains the user's file name.
-  const storageKey = `ws/${workspace.id}/assets/${assetId}/v1/${newToken(16)}`;
+  const assetId = target ? target.asset.id : newId('ast');
+  // BR-21.4: the key never contains the user's file name. A new version gets its own key, so
+  // earlier files are never overwritten (BR-41.1); its number is only known at completion.
+  const storageKey = target
+    ? `ws/${workspace.id}/assets/${assetId}/v/${newToken(16)}`
+    : `ws/${workspace.id}/assets/${assetId}/v1/${newToken(16)}`;
   const partSize = cfg.get('CFG-27');
   const partCount = Math.ceil(sizeBytes / partSize);
   const contentType = mimeTypeFor(extension);
@@ -213,10 +248,12 @@ export async function startUpload(input: {
     const uploadId = await createMultipartUpload(storageKey, contentType);
     const created = await UploadSession.create({
       workspaceId: workspace.id,
-      projectId: input.projectId,
-      folderId: input.folderId ?? null,
+      projectId,
+      folderId,
       assetId,
-      versionNumber: 1,
+      isNewVersion: Boolean(target),
+      versionNumber: target ? target.versionCount + 1 : 1,
+      notifyReviewers: target ? input.notifyReviewers !== false : false,
       fileName,
       extension,
       contentType,
@@ -318,6 +355,8 @@ export async function renewPartUrls(
 // ---------------------------------------------------------------------------------------------
 
 export interface CompletedUpload extends CreatedAsset {
+  /** True for a new version of an existing asset (P-41): the toast is VR-04. */
+  isNewVersion: boolean;
   /** UP-14 when storage passes CFG-64 (shown to Owner and Admins). */
   storageNotice: { percent: number; limit: string } | null;
 }
@@ -399,23 +438,45 @@ export async function completeUpload(input: {
     throw fieldError('FD-17', { fileName: session.fileName, typeList: typeList() });
   }
 
-  const result = await withTransaction(async (tx) => {
-    const created = await createAssetWithFirstVersion(
-      {
-        workspaceId: session.workspaceId,
-        projectId: session.projectId,
-        folderId: session.folderId ?? null,
-        assetId: session.assetId,
-        fileName: session.fileName,
-        fileType: session.extension,
-        contentType: session.contentType,
-        sizeBytes: session.sizeBytes,
-        storageKey: session.storageKey,
-        storageETag: etag ?? head.etag ?? null,
-        uploadedBy: session.createdBy,
-      },
-      tx,
-    );
+  const outcome = await withTransaction(async (tx) => {
+    const next = session.isNewVersion
+      ? await createNextVersion(
+          {
+            workspaceId: session.workspaceId,
+            projectId: session.projectId,
+            assetId: session.assetId,
+            fileName: session.fileName,
+            fileType: session.extension,
+            contentType: session.contentType,
+            sizeBytes: session.sizeBytes,
+            storageKey: session.storageKey,
+            storageETag: etag ?? head.etag ?? null,
+            uploadedBy: session.createdBy,
+            notifyReviewers: session.notifyReviewers ?? false,
+          },
+          cfg.get('CFG-37'),
+          tx,
+        )
+      : null;
+    if (next && !next.ok) return { failed: next.reason, result: null };
+    const created = next?.ok
+      ? next.created
+      : await createAssetWithFirstVersion(
+          {
+            workspaceId: session.workspaceId,
+            projectId: session.projectId,
+            folderId: session.folderId ?? null,
+            assetId: session.assetId,
+            fileName: session.fileName,
+            fileType: session.extension,
+            contentType: session.contentType,
+            sizeBytes: session.sizeBytes,
+            storageKey: session.storageKey,
+            storageETag: etag ?? head.etag ?? null,
+            uploadedBy: session.createdBy,
+          },
+          tx,
+        );
     const usage = await commitStorage(session.workspaceId, session.reservedBytes, tx);
     const done = await UploadSession.updateOne(
       { workspaceId: session.workspaceId, _id: session._id, state: 'completing' },
@@ -427,12 +488,14 @@ export async function completeUpload(input: {
     await recordAudit(
       input.actor,
       {
-        action: 'ASSET_UPLOADED',
+        action: session.isNewVersion ? 'VERSION_UPLOADED' : 'ASSET_UPLOADED',
         workspaceId: session.workspaceId,
         entityType: 'asset',
         entityId: created.asset.id,
         metadata: {
           versionId: created.version.id,
+          number: created.version.number,
+          fileName: session.fileName,
           sizeBytes: session.sizeBytes,
           fileType: session.extension,
         },
@@ -444,13 +507,21 @@ export async function completeUpload(input: {
       { workspaceId: session.workspaceId, assetId: created.asset.id, versionId: created.version.id },
       { session: tx, workspaceId: session.workspaceId },
     );
-    return { created, usage };
+    return { failed: null, result: { created, usage } };
   });
 
+  if (!outcome.result) {
+    // The asset went to Trash, or the limit was reached by uploads that finished first.
+    await endSession(session, 'aborted', outcome.failed ?? 'asset_unavailable', { deleteObject: true });
+    if (outcome.failed === 'version_limit') throw versionLimitError(cfg.get('CFG-37'));
+    throw notFound('ASSET_NOT_FOUND');
+  }
+  const result = outcome.result;
   const percent = Math.floor((result.usage.usedBytes / result.usage.limitBytes) * 100);
   const showNotice = percent >= cfg.get('CFG-64') && (input.role === 'owner' || input.role === 'admin');
   return {
     ...result.created,
+    isNewVersion: session.isNewVersion,
     storageNotice: showNotice ? { percent, limit: formatBytes(result.usage.limitBytes) } : null,
   };
 }
@@ -463,16 +534,16 @@ async function resultOf(
     ? await getVersionSummary(session.workspaceId, session.resultVersionId)
     : null;
   if (!version) throw notFound('UPLOAD_NOT_FOUND');
-  return {
-    asset: {
-      id: session.assetId,
-      name: assetNameFromFile(session.fileName),
-      projectId: session.projectId,
-      folderId: session.folderId ?? null,
-    },
-    version,
-    storageNotice,
-  };
+  const asset = session.isNewVersion
+    ? await getAssetBrief(session.workspaceId, session.assetId)
+    : {
+        id: session.assetId,
+        name: assetNameFromFile(session.fileName),
+        projectId: session.projectId,
+        folderId: session.folderId ?? null,
+      };
+  if (!asset) throw notFound('ASSET_NOT_FOUND');
+  return { asset, version, isNewVersion: session.isNewVersion, storageNotice };
 }
 
 // ---------------------------------------------------------------------------------------------

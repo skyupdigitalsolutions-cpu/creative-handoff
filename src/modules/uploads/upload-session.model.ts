@@ -20,7 +20,11 @@ const UploadSessionSchema = new Schema(
     /** Pre-assigned asset ID for a new asset (or the existing asset for a new version, P-41). */
     assetId: { type: String, required: true },
     isNewVersion: { type: Boolean, default: false },
+    /** 1 for a new asset. For a new version, the number expected at start; the real number is
+     * given when the upload completes (P-41 step 5). */
     versionNumber: { type: Number, required: true, min: 1 },
+    /** VR-03: email reviewers when this version is ready (sent by P-50). */
+    notifyReviewers: { type: Boolean, default: false },
     fileName: { type: String, required: true },
     extension: { type: String, required: true },
     contentType: { type: String, required: true },

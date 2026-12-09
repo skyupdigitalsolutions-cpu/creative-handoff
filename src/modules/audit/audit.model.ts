@@ -39,6 +39,15 @@ const AuditLogSchema = new Schema(
 AuditLogSchema.index({ workspaceId: 1, createdAt: -1 });
 AuditLogSchema.index({ action: 1, createdAt: -1 });
 AuditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
+// Asset history (P-42): events about one asset's versions, and review-link events of a project.
+AuditLogSchema.index(
+  { workspaceId: 1, 'metadata.assetId': 1, createdAt: -1 },
+  { partialFilterExpression: { 'metadata.assetId': { $type: 'string' } } },
+);
+AuditLogSchema.index(
+  { workspaceId: 1, 'metadata.projectId': 1, createdAt: -1 },
+  { partialFilterExpression: { 'metadata.projectId': { $type: 'string' } } },
+);
 
 export type AuditLogDoc = InferSchemaType<typeof AuditLogSchema>;
 

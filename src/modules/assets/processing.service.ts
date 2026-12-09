@@ -29,7 +29,7 @@ import {
   versionJobState,
   type VersionJobData,
 } from '../../queues/version-jobs.js';
-import type { ProcessingState } from '../../shared/enums/index.js';
+import { fileKindOf, type ProcessingState, type ReviewState } from '../../shared/enums/index.js';
 import { formatMessage, type MessageId } from '../../shared/messages/index.js';
 import { formatBytes } from '../../utils/bytes.js';
 import { recordAudit, systemActor, type AuditActor } from '../audit/audit.service.js';
@@ -112,29 +112,58 @@ async function loadVersion(data: VersionJobData): Promise<AssetVersionDoc | null
   }).lean();
 }
 
-/** Section 4.6: the current version is the highest-numbered Available one. */
+/**
+ * Section 4.6: the current version is the highest-numbered Available one. A lower number that
+ * finishes later never replaces a higher current version (BR-41.2). The previous version keeps
+ * its review state and history (Superseded badge, P-41 step 7).
+ */
 async function updateCurrentVersion(
   workspaceId: string,
   assetId: string,
-  session?: ClientSession,
+  session: ClientSession,
 ): Promise<void> {
   const top = await AssetVersion.findOne({ workspaceId, assetId, processingState: { $in: AVAILABLE } })
     .sort({ number: -1 })
-    .select({ _id: 1 })
-    .session(session ?? null)
+    .select({ _id: 1, number: 1, fileType: 1 })
+    .session(session)
     .lean();
   if (!top) return;
-  const changed = await Asset.findOneAndUpdate(
+  const before = await Asset.findOneAndUpdate(
     { workspaceId, _id: assetId, currentVersionId: { $ne: top._id } },
-    { $set: { currentVersionId: top._id } },
-    { ...(session ? { session } : {}), returnDocument: 'after' },
+    // The library's kind filter follows the current version (a new version may be another kind).
+    { $set: { currentVersionId: top._id, fileKind: fileKindOf(top.fileType) } },
+    { session, returnDocument: 'before' },
   )
-    .select({ projectId: 1 })
+    .select({ projectId: 1, currentVersionId: 1 })
     .lean();
-  if (!changed) return;
+  if (!before) return;
   // §4.7: the new current version is In review if the asset is in an Active review link.
-  const inLink = await isAssetInActiveLink(workspaceId, changed.projectId, assetId, session);
+  const inLink = await isAssetInActiveLink(workspaceId, before.projectId, assetId, session);
   await syncCurrentReviewState(workspaceId, assetId, top._id, inLink, session);
+
+  const previous = before.currentVersionId
+    ? await AssetVersion.findOne({ workspaceId, _id: before.currentVersionId })
+        .select({ number: 1 })
+        .session(session)
+        .lean()
+    : null;
+  // History (P-42) and, from Week 4, the VR-05 notification to the uploader (NT-10).
+  await recordAudit(
+    systemActor(),
+    {
+      action: 'VERSION_BECAME_CURRENT',
+      workspaceId,
+      entityType: 'asset',
+      entityId: assetId,
+      metadata: {
+        versionId: top._id,
+        number: top.number,
+        previousVersionId: before.currentVersionId ?? null,
+        previousNumber: previous?.number ?? null,
+      },
+    },
+    session,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -184,11 +213,36 @@ export async function runScanJob(data: VersionJobData, options: { final: boolean
   }
 }
 
-/** After the last retry (P-22 step 4). Notification NT-04 to the uploader arrives in Week 4. */
+/**
+ * After the last retry (P-22 step 4). Recorded for the history (P-42); a new version that ends
+ * here leaves the previous version current (P-41 step 9). Notifications NT-04 / VR-07: Week 4.
+ */
 async function failScan(version: AssetVersionDoc, reason: string): Promise<ScanOutcome> {
-  const failed = await transition(version, ['uploaded', 'scanning'], {
-    processingState: 'scan_failed',
-    processingError: reason.slice(0, 500),
+  const failed = await withTransaction(async (session) => {
+    const row = await transition(
+      version,
+      ['uploaded', 'scanning'],
+      { processingState: 'scan_failed', processingError: reason.slice(0, 500) },
+      session,
+    );
+    if (!row) return false;
+    await recordAudit(
+      systemActor(),
+      {
+        action: 'SCAN_FAILED',
+        workspaceId: version.workspaceId,
+        entityType: 'asset_version',
+        entityId: version._id,
+        metadata: {
+          assetId: version.assetId,
+          versionId: version._id,
+          number: version.number,
+          fileName: version.fileName,
+        },
+      },
+      session,
+    );
+    return true;
   });
   if (failed) logger.warn({ versionId: version._id, reason }, 'Malware scan failed');
   return 'scan_failed';
@@ -226,7 +280,13 @@ async function blockVersion(version: AssetVersionDoc, threat: string): Promise<S
         workspaceId: version.workspaceId,
         entityType: 'asset_version',
         entityId: version._id,
-        metadata: { assetId: version.assetId, fileName: version.fileName, threat },
+        metadata: {
+          assetId: version.assetId,
+          versionId: version._id,
+          number: version.number,
+          fileName: version.fileName,
+          threat,
+        },
       },
       session,
     );
@@ -440,7 +500,11 @@ export interface VersionView {
   fileType: string;
   sizeBytes: number;
   processingState: ProcessingState;
+  /** §4.7: the version's own review state (kept when a higher version becomes current). */
+  reviewState: ReviewState;
   isCurrent: boolean;
+  /** A higher version has become current: read-only, no new decisions (§4.7, P-41 step 7). */
+  isSuperseded: boolean;
   /** PC-04 preparing, PC-01 blocked, PC-02 scan failed, PC-03 no preview; null otherwise. */
   notice: { messageId: MessageId; message: string } | null;
   hasPreviewType: boolean;
@@ -478,8 +542,20 @@ function noticeFor(version: AssetVersionDoc): VersionView['notice'] {
   return id ? { messageId: id, message: formatMessage(id, { fileName: version.fileName }) } : null;
 }
 
+/** True when a higher-numbered version is the asset's current version. */
+async function isSuperseded(version: AssetVersionDoc, currentVersionId: string | null): Promise<boolean> {
+  if (!currentVersionId || currentVersionId === version._id) return false;
+  const current = await AssetVersion.findOne({ workspaceId: version.workspaceId, _id: currentVersionId })
+    .select({ number: 1 })
+    .lean();
+  return Boolean(current && current.number > version.number);
+}
+
 async function toView(version: AssetVersionDoc, currentVersionId: string | null): Promise<VersionView> {
-  const users = await findUsersByIds([version.uploadedBy]);
+  const [users, superseded] = await Promise.all([
+    findUsersByIds([version.uploadedBy]),
+    isSuperseded(version, currentVersionId),
+  ]);
   let urls: VersionView['urls'] = null;
   if (AVAILABLE.includes(version.processingState)) {
     const ttl = cfg.get('CFG-31').downloadSec;
@@ -502,7 +578,9 @@ async function toView(version: AssetVersionDoc, currentVersionId: string | null)
     fileType: version.fileType,
     sizeBytes: version.sizeBytes,
     processingState: version.processingState,
+    reviewState: version.reviewState,
     isCurrent: version._id === currentVersionId,
+    isSuperseded: superseded,
     notice: noticeFor(version),
     hasPreviewType: previewKindFor(version.fileType) !== null,
     media:

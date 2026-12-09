@@ -74,3 +74,60 @@ export async function recordAudit(
     session ? { session } : {},
   );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Reading (BR-42.1: history comes from these immutable records)
+// ---------------------------------------------------------------------------------------------
+
+export interface AuditRecord {
+  id: string;
+  action: AuditAction;
+  actorType: ActorType;
+  actorId: string | null;
+  entityType: string;
+  entityId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: Date;
+}
+
+/**
+ * One page of a workspace's audit records, newest first. `match` adds the caller's conditions
+ * (any of them, as $or clauses); `before` is the last record of the previous page.
+ */
+export async function findAuditPage(input: {
+  workspaceId: string;
+  anyOf: Record<string, unknown>[];
+  and?: Record<string, unknown>[];
+  since?: Date;
+  before?: { createdAt: Date; id: string } | null;
+  limit: number;
+}): Promise<AuditRecord[]> {
+  if (input.anyOf.length === 0) return [];
+  const and: Record<string, unknown>[] = [{ $or: input.anyOf }, ...(input.and ?? [])];
+  if (input.before) {
+    and.push({
+      $or: [
+        { createdAt: { $lt: input.before.createdAt } },
+        { createdAt: input.before.createdAt, _id: { $lt: input.before.id } },
+      ],
+    });
+  }
+  const rows = await AuditLog.find({
+    workspaceId: input.workspaceId,
+    ...(input.since ? { createdAt: { $gte: input.since } } : {}),
+    $and: and,
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(input.limit)
+    .lean();
+  return rows.map((r) => ({
+    id: r._id,
+    action: r.action,
+    actorType: r.actorType,
+    actorId: r.actorId ?? null,
+    entityType: r.entityType,
+    entityId: r.entityId ?? null,
+    metadata: (r.metadata ?? {}) as Record<string, unknown>,
+    createdAt: r.createdAt,
+  }));
+}

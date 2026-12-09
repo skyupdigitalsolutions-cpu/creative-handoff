@@ -130,3 +130,12 @@ export async function expireReviewLinks(now = new Date()): Promise<number> {
   }
   return due.length;
 }
+
+/** Current names of review links (asset history, P-42). Unknown IDs are left out. */
+export async function findReviewLinkNames(workspaceId: string, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await ReviewLink.find({ workspaceId, _id: { $in: [...new Set(ids)] } })
+    .select({ name: 1 })
+    .lean();
+  return new Map(rows.map((r) => [r._id, r.name ?? '']));
+}

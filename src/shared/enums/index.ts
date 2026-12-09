@@ -102,6 +102,14 @@ const KIND_BY_EXTENSION: Record<string, FileKind> = {
 export const fileKindOf = (extension: string): FileKind =>
   KIND_BY_EXTENSION[extension.toLowerCase()] ?? 'source';
 
+/** How a file kind is named in messages such as VR-02. */
+export const FILE_KIND_LABELS: Record<FileKind, string> = {
+  image: 'image',
+  video: 'video',
+  pdf: 'PDF',
+  source: 'source file',
+};
+
 /** Public Quick Transfer (BPD §4.9, P-48 / P-49). */
 export const TRANSFER_STATES = ['uploading', 'checking', 'active', 'blocked', 'expired', 'deleted'] as const;
 export type TransferState = (typeof TRANSFER_STATES)[number];
@@ -181,3 +189,30 @@ export const AD_FORMATS = [
   'Other',
 ] as const;
 export type AdFormat = (typeof AD_FORMATS)[number];
+
+/** Event types on an asset's History tab (P-42 step 2), used for its type filter. */
+export const HISTORY_EVENT_TYPES = [
+  'version_uploaded',
+  'version_current',
+  'processing',
+  'review_link',
+  'comment',
+  'comment_status',
+  'decision',
+  'details_reset',
+  'utm_saved',
+] as const;
+export type HistoryEventType = (typeof HISTORY_EVENT_TYPES)[number];
+
+/** Comment status (BPD §4.9, FR-02). Replies have no status. Deleted is a flag, not a status. */
+export const COMMENT_STATUSES = ['open', 'in_progress', 'resolved'] as const;
+export type CommentStatus = (typeof COMMENT_STATUSES)[number];
+/** How statuses are named in CM-10 / CM-11 and the status control. */
+export const COMMENT_STATUS_LABELS: Record<CommentStatus, string> = {
+  open: 'Open',
+  in_progress: 'In progress',
+  resolved: 'Resolved',
+};
+/** P-34 step 2: Visible to client (default) or Team only. */
+export const COMMENT_VISIBILITIES = ['client', 'team'] as const;
+export type CommentVisibility = (typeof COMMENT_VISIBILITIES)[number];

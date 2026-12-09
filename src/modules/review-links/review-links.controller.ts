@@ -18,6 +18,14 @@ import {
   ReviewLinkParams,
   UpdateReviewLinkBody,
 } from '../../shared/schemas/review-links.js';
+import {
+  CommentsQuery,
+  DeleteCommentBody,
+  EditCommentBody,
+  GuestAddCommentBody,
+  GuestCommentParams,
+  ReviewerCodeBody,
+} from '../../shared/schemas/comments.js';
 import { actorFromRequest } from '../audit/audit.service.js';
 
 import {
@@ -30,9 +38,19 @@ import {
   PASS_COOKIE,
   resolveGuest,
   REVIEWER_COOKIE,
+  reviewerView,
   switchReviewer,
   type GuestContext,
 } from './review-guest.service.js';
+import {
+  addGuestComment,
+  deleteGuestComment,
+  editGuestComment,
+  listGuestComments,
+  refuseGuestStatusChange,
+  sendReviewerCode,
+  verifyReviewer,
+} from './review-guest-comments.service.js';
 import {
   createReviewLink,
   getReviewLink,
@@ -180,10 +198,8 @@ export const guestIdentityHandler = validated(
       ...page,
       gate: 'ready',
       notice: null,
-      reviewer: {
-        ...joined.reviewer,
-        switchLabel: notice('RV-07', { name: joined.reviewer.name }).message,
-      },
+      // A new identity is never verified (BR-35.1).
+      reviewer: reviewerView({ ...joined.reviewer, verifiedUntil: null }),
     });
   },
 );
@@ -216,6 +232,67 @@ export const guestDownloadHandler = validated(
   async ({ params }, req, res) => {
     const c = await guest(req, params.token);
     res.json(await createGuestDownload(c, params.assetId, params.versionId, actorFromRequest(req)));
+  },
+);
+
+// ---------- Guest comments (P-34, P-39, P-40) and email check (P-35) ----------
+
+/** GET /review/:token/assets/:assetId/comments?versionId=&showResolved= — client-visible only. */
+export const guestCommentsHandler = validated(
+  { params: GuestAssetParams, query: CommentsQuery },
+  async ({ params, query }, req, res) => {
+    const c = await guest(req, params.token);
+    res.json(await listGuestComments(c, params.assetId, query.versionId, query.showResolved));
+  },
+);
+
+/** POST /review/:token/assets/:assetId/comments — P-34 (Idempotency-Key: a retry never posts twice). */
+export const guestAddCommentHandler = validated(
+  { params: GuestAssetParams, body: GuestAddCommentBody },
+  async ({ params, body }, req, res) => {
+    const c = await guest(req, params.token);
+    res.status(201).json({ comment: await addGuestComment(c, params.assetId, body, actorFromRequest(req)) });
+  },
+);
+
+/** PATCH /review/:token/comments/:commentId — the reviewer's own comment (P-40). */
+export const guestEditCommentHandler = validated(
+  { params: GuestCommentParams, body: EditCommentBody },
+  async ({ params, body }, req, res) => {
+    const c = await guest(req, params.token);
+    res.json(await editGuestComment(c, params.commentId, body, actorFromRequest(req)));
+  },
+);
+
+/** DELETE /review/:token/comments/:commentId — CM-09. */
+export const guestDeleteCommentHandler = validated(
+  { params: GuestCommentParams, body: DeleteCommentBody },
+  async ({ params, body }, req, res) => {
+    const c = await guest(req, params.token);
+    res.json(await deleteGuestComment(c, params.commentId, body.rev, actorFromRequest(req)));
+  },
+);
+
+/** PUT /review/:token/comments/:commentId/status — always GEN-03 (AC-39.3). */
+export const guestCommentStatusHandler = validated(
+  { params: GuestCommentParams },
+  async ({ params }, req) => {
+    refuseGuestStatusChange(await guest(req, params.token));
+  },
+);
+
+/** POST /review/:token/verification/code — DC-02 (AU-05 / AU-06 / AU-07 as at sign-in). */
+export const guestSendCodeHandler = validated({ params: GuestParams }, async ({ params }, req, res) => {
+  const c = await guest(req, params.token);
+  res.json(await sendReviewerCode(c, clientIp(req)));
+});
+
+/** POST /review/:token/verification — the code (FD-15 / AU-02 / AU-03 / AU-04). */
+export const guestVerifyHandler = validated(
+  { params: GuestParams, body: ReviewerCodeBody },
+  async ({ params, body }, req, res) => {
+    const c = await guest(req, params.token);
+    res.json(await verifyReviewer(c, body.code, actorFromRequest(req)));
   },
 );
 

@@ -367,6 +367,26 @@ export async function bulkEdit(input: {
       ).lean()) as AssetDoc | null;
       if (!updated) return null;
       if (isApproved) await resetApproval(plan.asset, plan.resetFields, input.actor, session);
+      // The asset's history shows UTM saves made here too (P-42 step 2).
+      const utmChange = write.changes.utm;
+      if (plan.utm && utmChange && JSON.stringify(utmChange.from) !== JSON.stringify(utmChange.to)) {
+        await recordAudit(
+          input.actor,
+          {
+            action: 'UTM_SAVED',
+            workspaceId: input.workspaceId,
+            entityType: 'asset',
+            entityId: plan.asset._id,
+            metadata: {
+              from: utmChange.from,
+              to: utmChange.to,
+              finalUrl: plan.finalUrl ?? '',
+              source: 'bulk_edit',
+            },
+          },
+          session,
+        );
+      }
       return updated;
     });
     if (!row) {

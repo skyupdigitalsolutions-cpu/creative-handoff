@@ -131,7 +131,35 @@ export interface GuestPage {
   /** What the browser must do next. */
   gate: 'password' | 'identity' | 'ready';
   notice: ReturnType<typeof notice> | null;
-  reviewer: { name: string; email: string; switchLabel: string } | null;
+  reviewer: GuestReviewer | null;
+}
+
+export interface GuestReviewer {
+  name: string;
+  email: string;
+  switchLabel: string;
+  /** P-35: email confirmed on this link, until CFG-51 after confirming. */
+  verified: boolean;
+  verifiedUntil: Date | null;
+  /** DC-01 while not verified: shown when the reviewer chooses Approve or Request changes. */
+  verification: ReturnType<typeof notice> | null;
+}
+
+/** What the page shows about the reviewer in this browser (P-33 step 3, P-35). */
+export function reviewerView(reviewer: {
+  name: string;
+  email: string;
+  verifiedUntil?: Date | null;
+}): GuestReviewer {
+  const verified = Boolean(reviewer.verifiedUntil && reviewer.verifiedUntil > new Date());
+  return {
+    name: reviewer.name,
+    email: reviewer.email,
+    switchLabel: notice('RV-07', { name: reviewer.name }).message,
+    verified,
+    verifiedUntil: verified ? (reviewer.verifiedUntil ?? null) : null,
+    verification: verified ? null : notice('DC-01', { n: cfg.get('CFG-01'), email: reviewer.email }),
+  };
 }
 
 export async function getGuestPage(ctx: GuestContext): Promise<GuestPage> {
@@ -157,13 +185,7 @@ export async function getGuestPage(ctx: GuestContext): Promise<GuestPage> {
       : null,
     gate,
     notice: gate === 'password' ? notice('RV-01') : gate === 'identity' ? notice('RV-06') : null,
-    reviewer: ctx.reviewer
-      ? {
-          name: ctx.reviewer.name,
-          email: ctx.reviewer.email,
-          switchLabel: notice('RV-07', { name: ctx.reviewer.name }).message,
-        }
-      : null,
+    reviewer: ctx.reviewer ? reviewerView(ctx.reviewer) : null,
   };
 }
 

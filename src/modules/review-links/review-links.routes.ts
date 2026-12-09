@@ -2,6 +2,7 @@
 
 import { Router } from 'express';
 
+import { idempotency } from '../../middleware/idempotency.js';
 import { requireAllowedOrigin } from '../../middleware/origin-check.js';
 import { permit } from '../../middleware/permit.js';
 import { guestRateLimit } from '../../middleware/rate-limit.js';
@@ -10,7 +11,14 @@ import { requireWithinPlan } from '../../middleware/require-within-plan.js';
 import {
   createLinkHandler,
   getLinkHandler,
+  guestAddCommentHandler,
   guestAssetHandler,
+  guestCommentsHandler,
+  guestCommentStatusHandler,
+  guestDeleteCommentHandler,
+  guestEditCommentHandler,
+  guestSendCodeHandler,
+  guestVerifyHandler,
   guestAssetsHandler,
   guestDownloadHandler,
   guestIdentityHandler,
@@ -58,5 +66,14 @@ export function createGuestReviewRouter(): Router {
     requireAllowedOrigin,
     guestDownloadHandler,
   );
+  // Comments (P-34, P-39, P-40): posting takes an Idempotency-Key so a retry never posts twice.
+  router.get('/:token/assets/:assetId/comments', guestCommentsHandler);
+  router.post('/:token/assets/:assetId/comments', requireAllowedOrigin, idempotency, guestAddCommentHandler);
+  router.patch('/:token/comments/:commentId', requireAllowedOrigin, guestEditCommentHandler);
+  router.delete('/:token/comments/:commentId', requireAllowedOrigin, guestDeleteCommentHandler);
+  router.put('/:token/comments/:commentId/status', requireAllowedOrigin, guestCommentStatusHandler);
+  // Email check before a decision (P-35).
+  router.post('/:token/verification/code', requireAllowedOrigin, guestSendCodeHandler);
+  router.post('/:token/verification', requireAllowedOrigin, guestVerifyHandler);
   return router;
 }

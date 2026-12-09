@@ -8,6 +8,8 @@ import { apiRateLimit } from '../middleware/rate-limit.js';
 import { resolveTenant } from '../middleware/resolve-tenant.js';
 import { enforceWorkspaceState } from '../middleware/workspace-state.js';
 import { createAssetRoutes, createProjectAssetRoutes } from '../modules/assets/index.js';
+import { createAssetCommentRoutes, createCommentRoutes } from '../modules/comments/index.js';
+import { createHistoryRoutes } from '../modules/history/index.js';
 import { createReviewLinkRoutes } from '../modules/review-links/index.js';
 import { createUtmRulesRoutes } from '../modules/utm/index.js';
 import {
@@ -51,6 +53,9 @@ export function createTenantRouter(): Router {
   router.use('/tags', createTagRoutes());
   router.use('/trash', createTrashRoutes());
   router.use('/uploads', createUploadRoutes());
+  router.use('/assets/:assetId/history', createHistoryRoutes());
+  router.use('/assets/:assetId/comments', createAssetCommentRoutes());
+  router.use('/comments', createCommentRoutes());
   router.use('/assets', createAssetRoutes());
   router.use('/utm-rules', createUtmRulesRoutes());
   return router;

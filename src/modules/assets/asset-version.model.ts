@@ -56,6 +56,8 @@ const AssetVersionSchema = new Schema(
     reviewState: { type: String, enum: REVIEW_STATES, default: 'not_in_review', required: true },
     uploadedBy: { type: String, required: true },
     notifyReviewers: { type: Boolean, default: false },
+    /** Pins placed on this version so far; the next pin gets the next number (P-34). */
+    pinCount: { type: Number, default: 0, min: 0 },
   },
   { ...baseSchemaOptions, collection: 'assetVersions' },
 );

@@ -5,8 +5,11 @@ import { AL_MESSAGES } from './al.js';
 import { AU_MESSAGES } from './au.js';
 import { BE_MESSAGES } from './be.js';
 import { BL_MESSAGES } from './bl.js';
+import { CM_MESSAGES } from './cm.js';
+import { DC_MESSAGES } from './dc.js';
 import { FD_MESSAGES } from './fd.js';
 import { GEN_MESSAGES } from './gen.js';
+import { HI_MESSAGES } from './hi.js';
 import { MB_MESSAGES } from './mb.js';
 import { PC_MESSAGES } from './pc.js';
 import { RL_MESSAGES } from './rl.js';
@@ -15,6 +18,7 @@ import { TR_MESSAGES } from './tr.js';
 import { UT_MESSAGES } from './ut.js';
 import { PR_MESSAGES } from './pr.js';
 import { UP_MESSAGES } from './up.js';
+import { VR_MESSAGES } from './vr.js';
 import { WS_MESSAGES } from './ws.js';
 
 /**
@@ -38,6 +42,10 @@ export const MESSAGES = {
   ...BE_MESSAGES,
   ...UT_MESSAGES,
   ...BL_MESSAGES,
+  ...VR_MESSAGES,
+  ...HI_MESSAGES,
+  ...CM_MESSAGES,
+  ...DC_MESSAGES,
 } as const;
 
 export type MessageId = keyof typeof MESSAGES;

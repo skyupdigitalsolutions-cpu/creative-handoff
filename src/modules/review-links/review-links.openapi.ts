@@ -167,7 +167,19 @@ const GuestPage = z.object({
   branding: z.object({ logoUrl: z.string().nullable(), brandColour: z.string().nullable() }).nullable(),
   gate: z.enum(['password', 'identity', 'ready']),
   notice: Notice.nullable(),
-  reviewer: z.object({ name: z.string(), email: z.string(), switchLabel: z.string() }).nullable(),
+  reviewer: z
+    .object({
+      name: z.string(),
+      email: z.string(),
+      switchLabel: z.string(),
+      verified: z.boolean().openapi({ description: 'P-35: email confirmed on this link (CFG-51).' }),
+      verifiedUntil: z.string().nullable(),
+      verification: z
+        .object({ messageId: z.string(), message: z.string() })
+        .nullable()
+        .openapi({ description: 'DC-01 while not verified.' }),
+    })
+    .nullable(),
 });
 const unavailable = { ...errorResponses[404], description: 'RV-03 not available (same for every reason)' };
 const expired = { ...errorResponses[404], description: 'HTTP 410: RV-02 expired' };

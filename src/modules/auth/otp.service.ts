@@ -10,7 +10,7 @@ import type { OtpPurpose } from '../../shared/enums/index.js';
 import { humanizeWait } from '../../utils/duration.js';
 
 import { OtpChallenge } from './otp-challenge.model.js';
-import { otpEmail } from './otp.email.js';
+import { otpEmail, type OtpEmailKind } from './otp.email.js';
 
 /**
  * Email codes (P-01; reused by P-06, P-14 and P-35).
@@ -26,7 +26,7 @@ export interface CodeRequest {
   purpose: OtpPurpose;
   ip: string;
   /** Wording of the email; account deletion still uses purpose sign_in (P-06 step 3). */
-  emailKind?: 'sign_in' | 'account_deletion';
+  emailKind?: OtpEmailKind;
   shareLinkId?: string | null;
 }
 

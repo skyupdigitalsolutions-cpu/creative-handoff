@@ -52,6 +52,8 @@ const CompletedSchema = registry.register(
       number: z.number().int(),
       processingState: z.enum(PROCESSING_STATES),
     }),
+    isNewVersion: z.boolean().openapi({ description: 'A new version of an existing asset (P-41).' }),
+    notice: Notice.nullable().openapi({ description: 'VR-04 for a new version.' }),
     storageNotice: Notice.nullable().openapi({
       description: 'UP-14 when storage passes CFG-64 (Owner/Admin).',
     }),
@@ -65,7 +67,10 @@ registry.registerPath({
   summary: 'Start uploading one file (P-21): reserves storage and returns presigned part addresses',
   description:
     'Upload each part with PUT to its address (CFG-28 in parallel, CFG-29 retries), then call complete. ' +
-    'Bytes never pass through this API.',
+    'Bytes never pass through this API. ' +
+    'For a new version of an asset (P-41) send assetId instead of projectId: VR-01 at the version limit ' +
+    '(CFG-37), VR-02 when the file kind differs (send confirmKindChange: true after the user accepts), ' +
+    'and notifyReviewers for the VR-03 checkbox.',
   security,
   request: { params: slug, body: json(StartUploadBody) },
   responses: {
@@ -74,7 +79,10 @@ registry.registerPath({
       ...json(z.object({ session: UploadSessionSchema, parts: z.array(PartUrl) })),
     },
     404: errorResponses[404],
-    409: { ...errorResponses[409], description: 'PR-02 project archived' },
+    409: {
+      ...errorResponses[409],
+      description: 'PR-02 project archived; VR-01 version limit; VR-02 different file kind (confirm first)',
+    },
     422: {
       ...errorResponses[400],
       description: 'FD-17 / FD-18 / FD-19 / FD-20 file rules; UP-03 not enough storage; BL-09',
@@ -139,9 +147,13 @@ registry.registerPath({
   security,
   request: { params: sessionParams },
   responses: {
-    200: { description: 'Asset created; scan queued', ...json(CompletedSchema) },
-    404: { ...errorResponses[404], description: 'UP-12 project deleted' },
-    409: { ...errorResponses[409], description: 'UP-06 parts missing; UP-12 project archived' },
+    200: { description: 'Asset or new version created; scan queued', ...json(CompletedSchema) },
+    404: { ...errorResponses[404], description: 'UP-12 project deleted; the asset went to Trash' },
+    409: {
+      ...errorResponses[409],
+      description:
+        'UP-06 parts missing; UP-12 project archived; VR-01 reached by uploads that finished first',
+    },
     410: { ...errorResponses[404], description: 'UP-10 expired' },
     422: { ...errorResponses[400], description: 'UP-16 incomplete; FD-17 real type differs' },
   },
